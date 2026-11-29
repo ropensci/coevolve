@@ -274,7 +274,9 @@ coev_make_stancode <- function(data, variables, id, tree,
     "// Generated with coevolve ",
     utils::packageVersion("coevolve"),
     "\n\n",
-    write_functions_block(lon_lat, dist_k, dist_cov, conditional_ncp),
+    write_functions_block(
+      lon_lat, dist_k, dist_cov, conditional_ncp, length(distributions)
+    ),
     "\n\n",
     write_data_block(measurement_error, lon_lat, dist_k),
     "\n\n",
@@ -376,7 +378,8 @@ render_stan_template <- function(filepath, data = list()) {
 #'
 #' @noRd
 write_functions_block <- function(lon_lat, dist_k, dist_cov,
-                                  conditional_ncp = FALSE) {
+                                  conditional_ncp = FALSE,
+                                  n_var = 2L) {
   # functions for approximate gaussian processes
   approximate_gps <- FALSE
   if (!is.null(lon_lat) && !is.na(dist_k)) {
@@ -393,7 +396,9 @@ write_functions_block <- function(lon_lat, dist_k, dist_cov,
     filepath = "stan/templates/01-functions.stan",
     data = list(
       approximate_gps = approximate_gps,
-      conditional_ncp = conditional_ncp
+      conditional_ncp = conditional_ncp,
+      j_is_2 = n_var == 2L,
+      j_is_3 = n_var == 3L
     )
   )
 }
@@ -579,6 +584,7 @@ write_transformed_pars_block <- function(data, distributions, id, lon_lat,
       )
     }
   }
+  n_var <- length(distributions)
   # render template
   render_stan_template(
     filepath = "stan/templates/05-transformed-parameters.stan",
@@ -587,7 +593,11 @@ write_transformed_pars_block <- function(data, distributions, id, lon_lat,
       no_correlated_drift = !estimate_correlated_drift,
       tdrift = tdrift,
       residual = residual,
-      gps = gps
+      gps = gps,
+      j_is_1 = n_var == 1L,
+      j_is_2 = n_var == 2L,
+      j_is_3 = n_var == 3L,
+      j_gt_3 = n_var > 3L
     )
   )
 }

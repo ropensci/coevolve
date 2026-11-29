@@ -275,9 +275,11 @@ standata_to_jax <- function(sd, distributions) {
 #'     \code{level_*} arrays. Short levels are padded with the root id.
 #' }
 #'
-#' \code{seg_drift_slot[t, i] = i - 2L} mirrors Stan's \code{z_drift[t, i-1]}
-#' indexing for \code{i in 2:N_seg}. The root segment (i=1) has no drift
-#' slot; non-root segments map to z_drift positions 0..(N_seg-2).
+#' \code{seg_drift_slot[t, i]} mirrors Stan's \code{int_idx[t, i] - 1}
+#' indexing for internal segments (\code{tip_0[t, i] == 0}), mapping internal
+#' segments sequentially to \code{z_drift} positions \code{0..(N_internal-1)}.
+#' Root and tip segments get placeholder slot \code{0L} (masked out by
+#' \code{level_is_internal == 0}).
 #'
 #' @param node_seq_0 Integer matrix (N_tree, N_seg), 0-indexed node IDs in
 #'   traversal order. First column is the root of each tree.
@@ -340,12 +342,18 @@ compute_tree_levels <- function(node_seq_0, parent_0, tip_0,
     }
   }
 
-  # Pre-compute z_drift slot for every non-root segment (see function
-  # docstring for the index mapping).
+  # Pre-compute z_drift slot for internal non-root segments (0..N_internal-1);
+  # tip segments receive placeholder 0L and are masked by level_is_internal.
   seg_drift_slot <- matrix(0L, N_tree, N_seg)
-  for (t in seq_len(N_tree)) {
-    for (i in 2:N_seg) {
-      seg_drift_slot[t, i] <- i - 2L
+  if (N_seg >= 2L) {
+    for (t in seq_len(N_tree)) {
+      c_int <- 0L
+      for (i in 2:N_seg) {
+        if (tip_0[t, i] == 0L) {
+          seg_drift_slot[t, i] <- c_int
+          c_int <- c_int + 1L
+        }
+      }
     }
   }
 

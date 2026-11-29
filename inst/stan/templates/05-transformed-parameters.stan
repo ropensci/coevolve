@@ -44,13 +44,83 @@ transformed parameters{
     array[N_unique_lengths] matrix[J,J] A_delta_cache;
     array[N_unique_lengths] matrix[J,J] VCV_cache;
     array[N_unique_lengths] matrix[J,J] L_VCV_cache;
-    array[N_unique_lengths] matrix[J,J] A_solve_cache;
+    array[N_unique_lengths] vector[J] b_delta_cache;
+    {{#j_is_1}}
+    real a11 = A[1, 1];
+    real qinf11 = Q_inf[1, 1];
+    real a_inv_b1 = b[1] / a11;
+    for (u in 1:N_unique_lengths) {
+      real dt = unique_lengths[u];
+      real phi11 = exp(a11 * dt);
+      real v11 = -qinf11 * expm1(2.0 * a11 * dt);
+      A_delta_cache[u][1, 1] = phi11;
+      VCV_cache[u][1, 1] = v11;
+      L_VCV_cache[u][1, 1] = sqrt(v11);
+      b_delta_cache[u][1] = (phi11 - 1.0) * a_inv_b1;
+    }
+    {{/j_is_1}}
+    {{#j_is_2}}
+    vector[2] a_inv_b = A \ b;
+    real mu_2 = 0.5 * (A[1, 1] + A[2, 2]);
+    real hd_2 = 0.5 * (A[1, 1] - A[2, 2]);
+    real disc_2 = hd_2 * hd_2 + A[1, 2] * A[2, 1];
+    matrix[2, 2] A0_2;
+    A0_2[1, 1] = hd_2;     A0_2[1, 2] = A[1, 2];
+    A0_2[2, 1] = A[2, 1];  A0_2[2, 2] = -hd_2;
+    real q11 = Q_inf[1, 1];
+    real q12 = Q_inf[1, 2];
+    real q22 = Q_inf[2, 2];
+    for (u in 1:N_unique_lengths) {
+      matrix[2, 2] Phi = exp_2x2(mu_2, disc_2, A0_2, unique_lengths[u]);
+      real p11 = Phi[1, 1]; real p12 = Phi[1, 2];
+      real p21 = Phi[2, 1]; real p22 = Phi[2, 2];
+      matrix[2, 2] V;
+      V[1, 1] = q11 - (p11 * p11 * q11 + 2.0 * p11 * p12 * q12 + p12 * p12 * q22);
+      V[2, 1] = q12 - (p21 * (p11 * q11 + p12 * q12) + p22 * (p11 * q12 + p12 * q22));
+      V[1, 2] = V[2, 1];
+      V[2, 2] = q22 - (p21 * p21 * q11 + 2.0 * p21 * p22 * q12 + p22 * p22 * q22);
+      A_delta_cache[u] = Phi;
+      VCV_cache[u] = V;
+      L_VCV_cache[u] = chol_2x2(V);
+      b_delta_cache[u] = add_diag(Phi, -1.0) * a_inv_b;
+    }
+    {{/j_is_2}}
+    {{#j_is_3}}
+    vector[3] a_inv_b = A \ b;
+    real mu_3 = (A[1, 1] + A[2, 2] + A[3, 3]) / 3.0;
+    matrix[3, 3] B_3 = add_diag(A, -mu_3);
+    matrix[3, 3] B2_3 = B_3 * B_3;
+    real p_3 = -0.5 * (B2_3[1, 1] + B2_3[2, 2] + B2_3[3, 3]);
+    real q_3 = B_3[1, 1] * (B_3[2, 2] * B_3[3, 3] - B_3[2, 3] * B_3[3, 2])
+               - B_3[1, 2] * (B_3[2, 1] * B_3[3, 3] - B_3[2, 3] * B_3[3, 1])
+               + B_3[1, 3] * (B_3[2, 1] * B_3[3, 2] - B_3[2, 2] * B_3[3, 1]);
+    real b_norm_3 = 0.0;
+    for (ri in 1:3) {
+      real rsum = abs(B_3[ri, 1]) + abs(B_3[ri, 2]) + abs(B_3[ri, 3]);
+      if (rsum > b_norm_3) b_norm_3 = rsum;
+    }
+    for (u in 1:N_unique_lengths) {
+      real dt = unique_lengths[u];
+      vector[3] cc = exp_3x3_coeffs(p_3, q_3, b_norm_3, dt);
+      matrix[3, 3] Phi = exp(mu_3 * dt)
+                         * add_diag(cc[2] * B_3 + cc[3] * B2_3, cc[1]);
+      matrix[3, 3] V_raw = Q_inf - Phi * Q_inf * Phi';
+      matrix[3, 3] V = 0.5 * (V_raw + V_raw');
+      A_delta_cache[u] = Phi;
+      VCV_cache[u] = V;
+      L_VCV_cache[u] = chol_3x3(V);
+      b_delta_cache[u] = add_diag(Phi, -1.0) * a_inv_b;
+    }
+    {{/j_is_3}}
+    {{#j_gt_3}}
+    vector[J] a_inv_b = A \ b;
     for (u in 1:N_unique_lengths) {
       A_delta_cache[u] = matrix_exp(A * unique_lengths[u]);
       VCV_cache[u] = Q_inf - quad_form_sym(Q_inf, A_delta_cache[u]');
       L_VCV_cache[u] = cholesky_decompose(VCV_cache[u]);
-      A_solve_cache[u] = A \ add_diag(A_delta_cache[u], -1);
+      b_delta_cache[u] = add_diag(A_delta_cache[u], -1.0) * a_inv_b;
     }
+    {{/j_gt_3}}
     for (t in 1:N_tree) {
       // setting ancestral states and placeholders
       eta[t, node_seq[t, 1]] = eta_anc[t];
@@ -59,25 +129,24 @@ transformed parameters{
       for (i in 2:N_seg) {
         matrix[J,J] A_delta;
         matrix[J,J] VCV;
-        vector[J] drift_seg;
         matrix[J,J] L_VCV;
-        matrix[J,J] A_solve;
+        vector[J] b_delta;
         if (length_index[t, i] > 0) {
           A_delta = A_delta_cache[length_index[t, i]];
           VCV = VCV_cache[length_index[t, i]];
           L_VCV = L_VCV_cache[length_index[t, i]];
-          A_solve = A_solve_cache[length_index[t, i]];
+          b_delta = b_delta_cache[length_index[t, i]];
         } else {
           A_delta = matrix_exp(A * ts[t, i]);
           VCV = Q_inf - quad_form_sym(Q_inf, A_delta');
           L_VCV = cholesky_decompose(VCV);
-          A_solve = A \ add_diag(A_delta, -1);
+          b_delta = add_diag(A_delta, -1.0) * (A \ b);
         }
-        drift_seg = L_VCV * z_drift[t, i-1];
         // if not a tip, add the drift parameter
         if (tip[t, i] == 0) {
+          vector[J] drift_seg = L_VCV * z_drift[t, int_idx[t, i]];
           eta[t, node_seq[t, i]] = to_vector(
-            A_delta * eta[t, parent[t, i]] + (A_solve * b) + drift_seg
+            A_delta * eta[t, parent[t, i]] + b_delta + drift_seg
           );
           VCV_tips[t, node_seq[t, i]] = diag_matrix(rep_vector(-99, J));
           L_VCV_tips[t, node_seq[t, i]] = diag_matrix(rep_vector(1.0, J));
@@ -85,7 +154,7 @@ transformed parameters{
         // if is a tip, omit, we'll deal with it in the model block;
         else {
           eta[t, node_seq[t, i]] = to_vector(
-            A_delta * eta[t, parent[t, i]] + (A_solve * b)
+            A_delta * eta[t, parent[t, i]] + b_delta
           );
           VCV_tips[t, node_seq[t, i]] = VCV;
           L_VCV_tips[t, node_seq[t, i]] = L_VCV;
