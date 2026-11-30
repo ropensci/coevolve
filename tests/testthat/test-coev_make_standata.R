@@ -1169,7 +1169,8 @@ test_that("coev_make_stancode() scales data correctly", {
         data = d,
         variables = list(
           w = "normal",
-          x = "negative_binomial_softplus"
+          x = "negative_binomial_softplus",
+          z = "gamma_log"
         ),
         id = "id",
         tree = tree,
@@ -1183,6 +1184,7 @@ test_that("coev_make_stancode() scales data correctly", {
   )
   expect_identical(sd1$y[, "w"], as.numeric(d$w))
   expect_identical(sd1$y[, "x"], as.numeric(d$x))
+  expect_identical(sd1$y[, "z"], as.numeric(d$z))
   # check stan data is correctly standardised when scale_variables = TRUE
   expect_no_warning(
     {
@@ -1191,7 +1193,8 @@ test_that("coev_make_stancode() scales data correctly", {
           data = d,
           variables = list(
             w = "normal",
-            x = "negative_binomial_softplus"
+            x = "negative_binomial_softplus",
+            z = "gamma_log"
           ),
           id = "id",
           tree = tree,
@@ -1201,6 +1204,23 @@ test_that("coev_make_stancode() scales data correctly", {
   )
   expect_identical(sd2$y[, "w"], as.numeric(scale(d$w)))
   expect_identical(sd2$y[, "x"], as.numeric(d$x))
+  expect_identical(sd2$y[, "z"], as.numeric(d$z / mean(d$z)))
+  # gamma_log mean scaling handles NAs cleanly
+  d_na <- d
+  d_na$z[1] <- NA_real_
+  sd3 <- suppressMessages(
+    coev_make_standata(
+      data = d_na,
+      variables = list(w = "normal", z = "gamma_log"),
+      id = "id",
+      tree = tree,
+      scale_variables = TRUE
+    )
+  )
+  expect_identical(
+    sd3$y[-1, "z"],
+    as.numeric(d_na$z[-1] / mean(d_na$z, na.rm = TRUE))
+  )
 })
 
 test_that("coev_make_standata() works with tibbles", {

@@ -406,7 +406,7 @@ coev_make_standata <- function(data, variables, id, tree,
       y[[names(variables)[j]]] <-
         as.numeric(
           data[, names(variables)[j]] /
-            max(data[, names(variables)[j]], na.rm = TRUE)
+            mean(data[, names(variables)[j]], na.rm = TRUE)
         )
     } else {
       # unscaled binary/ordered/count variables
