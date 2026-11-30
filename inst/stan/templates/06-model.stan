@@ -4,7 +4,7 @@ model{
   b ~ {{prior_b}};
   for (t in 1:N_tree) {
     eta_anc[t] ~ {{prior_eta_anc}};
-    for (i in 1:(N_seg - 1)) z_drift[t, i] ~ std_normal();
+    for (i in 1:N_int) z_drift[t, i] ~ std_normal();
     {{#add_terminal_drift_prior}}
     to_vector(terminal_drift[t]) ~ std_normal();
     {{/add_terminal_drift_prior}}

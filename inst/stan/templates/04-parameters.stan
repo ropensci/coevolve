@@ -8,7 +8,7 @@ parameters{
   vector<lower=0>[J] Q_sigma; // std deviation parameters of the Q mat
   vector[J] b; // SDE intercepts
   array[N_tree] vector[J] eta_anc; // ancestral states
-  array[N_tree, N_seg - 1] vector[J] z_drift; // stochastic drift
+  array[N_tree, N_int] vector[J] z_drift; // stochastic drift
   array[N_tree] matrix[N_tips, J] terminal_drift; // drift for the tips
   {{#ordered_seq}}
   ordered[{{num_cuts}}] c{{j}}; // cut points for variable {{j}}
