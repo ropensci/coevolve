@@ -1,3 +1,10 @@
+# coevolve (development version)
+
+### Bug Fixes
+
+* Fixed data scaling issue with `gamma_log` variables when 
+`scale_variables = TRUE`, now matches documented behaviour (#132)
+
 # coevolve 1.3.0
 
 ### New Features
