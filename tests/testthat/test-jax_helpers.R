@@ -120,21 +120,41 @@ test_that("compute_tree_levels: multiphylo gets N_tree dimension right", {
   }
 })
 
-test_that("compute_tree_levels: drift_idx covers 0..(N_seg-2) exactly once", {
-  # The Stan model expects every non-root segment to consume exactly one
-  # z_drift slot, with positions 0..(N_seg-2) covered exactly once.
+test_that("compute_tree_levels: internal drift_idx covers 0..(N_int-1) once", {
+  # Only internal non-root segments consume z_drift slots 0..(N_int-1);
+  # tip segments have level_is_internal == 0 and safe placeholder slot 0L.
   withr::with_seed(6, tree <- ape::rcoal(7))
   inp <- make_tree_inputs(tree)
   lvl <- call_levels(inp)
+  n_tips <- length(tree$tip.label)
+  n_int <- inp$N_seg - 1L - n_tips
 
   for (t in seq_len(inp$N_tree)) {
-    used_slots <- integer(0)
+    int_slots <- integer(0)
+    tip_slots <- integer(0)
     for (l in seq_len(lvl$n_levels)) {
       sz <- lvl$level_sizes[t, l]
       if (sz > 0L) {
-        used_slots <- c(used_slots, lvl$level_drift_idx[t, l, seq_len(sz)])
+        idx <- seq_len(sz)
+        is_int <- lvl$level_is_internal[t, l, idx] == 1L
+        slots <- lvl$level_drift_idx[t, l, idx]
+        int_slots <- c(int_slots, slots[is_int])
+        tip_slots <- c(tip_slots, slots[!is_int])
       }
     }
-    expect_setequal(used_slots, seq.int(0L, inp$N_seg - 2L))
+    expect_setequal(int_slots, seq.int(0L, n_int - 1L))
+    expect_length(int_slots, n_int)
+    expect_true(all(tip_slots == 0L))
   }
+})
+
+test_that("compute_tree_levels: star tree has zero internal segments", {
+  tree <- ape::stree(4, type = "star")
+  tree$edge.length <- rep(1.0, nrow(tree$edge))
+  tree$root.edge <- 0
+  inp <- make_tree_inputs(tree)
+  lvl <- call_levels(inp)
+
+  expect_equal(sum(lvl$level_is_internal), 0L)
+  expect_true(all(lvl$level_drift_idx == 0L))
 })
