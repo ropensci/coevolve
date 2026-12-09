@@ -17,7 +17,7 @@ compile_with_methods <- function(stan_code, stan_data) {
   fit <- suppressWarnings(mod$sample(
     data = stan_data, chains = 1, iter_warmup = 1, iter_sampling = 1,
     refresh = 0, show_messages = FALSE, seed = 1, init = 0,
-    diagnostics = NULL
+    sig_figs = 18, diagnostics = NULL
   ))
   fit$init_model_methods()
   fit

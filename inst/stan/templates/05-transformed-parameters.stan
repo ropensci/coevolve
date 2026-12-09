@@ -53,6 +53,9 @@ transformed parameters{
       real dt = unique_lengths[u];
       real phi11 = exp(a11 * dt);
       real v11 = -qinf11 * expm1(2.0 * a11 * dt);
+      if (!(v11 > 0.0) || is_inf(v11)) {
+        reject("j_is_1: VCV variance is not positive");
+      }
       A_delta_cache[u][1, 1] = phi11;
       VCV_cache[u][1, 1] = v11;
       L_VCV_cache[u][1, 1] = sqrt(v11);
@@ -101,9 +104,8 @@ transformed parameters{
     }
     for (u in 1:N_unique_lengths) {
       real dt = unique_lengths[u];
-      vector[3] cc = exp_3x3_coeffs(p_3, q_3, b_norm_3, dt);
-      matrix[3, 3] Phi = exp(mu_3 * dt)
-                         * add_diag(cc[2] * B_3 + cc[3] * B2_3, cc[1]);
+      vector[3] cc = exp_3x3_coeffs(mu_3, p_3, q_3, b_norm_3, dt);
+      matrix[3, 3] Phi = add_diag(cc[2] * B_3 + cc[3] * B2_3, cc[1]);
       matrix[3, 3] V_raw = Q_inf - Phi * Q_inf * Phi';
       matrix[3, 3] V = 0.5 * (V_raw + V_raw');
       A_delta_cache[u] = Phi;

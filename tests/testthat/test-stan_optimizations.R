@@ -85,14 +85,29 @@ test_that("closed-form J = 1, 2, 3, 4 match exact R SDE math", {
       fit$unconstrain_draws(draws = fit$draws())
     ))
 
-    # Test both u = 0 (isotropic repeated-eigenvalue boundary A = -I) and
-    # random unconstrained points (including complex & non-stationary A)
+    # Test u = 0 (isotropic repeated-eigenvalue boundary A = -I), a stiff
+    # diagonal point (triggers exp(mu*dt) underflow / cosh overflow if
+    # unshifted), and random unconstrained points (complex & non-stationary A)
+    u_stiff <- rep(0, n_upars)
+    u_stiff[cfg$j] <- 8.5
+    if (cfg$j > 1L) u_stiff[cfg$j + 1L] <- 0.3
     withr::with_seed(cfg$seed, {
       pts <- c(
-        list(rep(0, n_upars)),
+        list(rep(0, n_upars), u_stiff),
         lapply(1:4, function(i) stats::rnorm(n_upars, 0, 0.8))
       )
     })
+
+    # Singular A (det(A) == 0) must reject in transformed parameters rather
+    # than silently propagating NaNs through closed-form Cholesky
+    if (cfg$j >= 2L) {
+      u_sing <- rep(0, n_upars)
+      u_sing[cfg$j + 1L] <- 1
+      u_sing[2L * cfg$j] <- 1
+      expect_error(
+        fit$constrain_variables(u_sing, transformed_parameters = TRUE)
+      )
+    }
 
     for (u in pts) {
       # Gradients must be finite everywhere (including isotropic u = 0)

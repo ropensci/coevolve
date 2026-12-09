@@ -712,15 +712,16 @@ class CoevJaxModel:
     def _compute_caches(self, A_mat, Q_inf, params):
         """Compute branch-length caches for matrix exponentials & drift VCV.
 
-        Mirrors Stan 05-transformed-parameters.stan lines 43-60:
+        Mirrors Stan 05-transformed-parameters.stan:
+          a_inv_b = A \\ b;
           for (u in 1:N_unique_lengths) {
             A_delta_cache[u] = matrix_exp(A * unique_lengths[u]);
             VCV_cache[u] = Q_inf - quad_form_sym(Q_inf, A_delta_cache[u]');
             L_VCV_cache[u] = cholesky_decompose(VCV_cache[u]);
-            A_solve_cache[u] = A \\ add_diag(A_delta_cache[u], -1);
+            b_delta_cache[u] = add_diag(A_delta_cache[u], -1.0) * a_inv_b;
           }
 
-        Returns (A_delta_cache, L_VCV_cache, A_solve_cache, b_delta_cache).
+        Returns (A_delta_cache, L_VCV_cache, b_delta_cache).
         """
         J = self.J
         eye_J = jnp.eye(J)
