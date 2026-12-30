@@ -85,6 +85,39 @@ test_that("closed-form J = 1, 2, 3, 4 match exact R SDE math", {
       fit$unconstrain_draws(draws = fit$draws())
     ))
 
+    # Probe the first transition with zero innovations. Scaling A by 1/dt
+    # fixes A * dt independently of the simulated tree's branch lengths.
+    dt_first <- sd$ts[1, 2]
+    pars <- fit$constrain_variables(rep(0, n_upars))
+    expect_length(pars$z_drift, cfg$j * (sd$N_seg - sd$N_tips - 1L))
+    first_eta <- function(rates, root, cross = 0, intercept = 0) {
+      pars$A_diag[] <- -rates / dt_first
+      pars$eta_anc[] <- root
+      pars$b[] <- intercept
+      if (cfg$j > 1L) pars$A_offdiag[1] <- cross / dt_first
+      u <- fit$unconstrain_variables(pars)
+      out <- fit$constrain_variables(u, transformed_parameters = TRUE)
+      array(out$eta, c(sd$N_tree, sd$N_seg, cfg$j))[1, sd$node_seq[1, 2], ]
+    }
+    if (cfg$j == 1L) {
+      eta <- first_eta(1e-14, 0, intercept = 1)
+      expect_equal(eta / dt_first, -expm1(-1e-14) / 1e-14, tolerance = 1e-13)
+    } else if (cfg$j == 2L) {
+      eta <- first_eta(c(0.1, 1e9), c(1, 0))
+      expect_equal(eta[1], exp(-0.1), tolerance = 1e-12)
+    } else if (cfg$j == 3L) {
+      # A Jordan block with a repeated slow rate and a stiff third mode.
+      # Check both sides of the scaling and matrix_exp thresholds.
+      scales <- outer(c(0.0625, 0.125, 32, 1e6), c(1 - 1e-7, 1 + 1e-7))
+      for (scale in scales) {
+        cross <- scale / 4
+        eta <- first_eta(c(1, 1, 1 + 1.5 * scale), c(0, 1, 0), cross)
+        expect_equal(eta, c(cross, 1, 0) * exp(-1), tolerance = 1e-9)
+      }
+      eta <- first_eta(c(10, 1e5, 1e9), c(1, 0, 0))
+      expect_equal(eta[1], exp(-10), tolerance = 1e-7)
+    }
+
     # Test u = 0 (isotropic repeated-eigenvalue boundary A = -I), a stiff
     # diagonal point (triggers exp(mu*dt) underflow / cosh overflow if
     # unshifted), and random unconstrained points (complex & non-stationary A)
@@ -195,5 +228,25 @@ test_that("Stan and JAX logp/gradients agree for J = 1, 3, and star tree", {
     )
     expect_lt(res$offset_sd, 1e-5)
     expect_lt(res$max_grad_diff, 1e-5)
+  }
+})
+
+test_that("JAX transition agrees with analytic solutions across scales", {
+  skip_on_cran()
+  skip_if_not(identical(Sys.getenv("COEVOLVE_EXTENDED_TESTS"), "true"))
+  skip_if_not(coevolve:::check_jax_available())
+  jax <- reticulate::import("jax", convert = FALSE)
+  jax$config$update("jax_enable_x64", TRUE)
+  np <- reticulate::import("numpy", convert = FALSE)
+  model <- coevolve:::load_jax_model_module(convert = FALSE)
+  # Separate batches exercise both sides of the norm-based switch.
+  for (rate in c(4 - 1e-7, 4 + 1e-7, 1e9)) {
+    a <- diag(c(-1, -1, -rate))
+    a[1, 2] <- 2
+    phi <- model$matrix_exp_batch(np$array(array(a, c(1, 3, 3))))
+    actual <- reticulate::py_to_r(np$asarray(phi))[1, , ]
+    expected <- diag(exp(diag(a)))
+    expected[1, 2] <- 2 * exp(-1)
+    expect_equal(actual, expected, tolerance = 1e-7)
   }
 })

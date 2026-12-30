@@ -59,7 +59,7 @@ transformed parameters{
       A_delta_cache[u][1, 1] = phi11;
       VCV_cache[u][1, 1] = v11;
       L_VCV_cache[u][1, 1] = sqrt(v11);
-      b_delta_cache[u][1] = (phi11 - 1.0) * a_inv_b1;
+      b_delta_cache[u][1] = expm1(a11 * dt) * a_inv_b1;
     }
     {{/j_is_1}}
     {{#j_is_2}}
@@ -67,6 +67,7 @@ transformed parameters{
     real mu_2 = 0.5 * (A[1, 1] + A[2, 2]);
     real hd_2 = 0.5 * (A[1, 1] - A[2, 2]);
     real disc_2 = hd_2 * hd_2 + A[1, 2] * A[2, 1];
+    real det_2 = A[1, 1] * A[2, 2] - A[1, 2] * A[2, 1];
     matrix[2, 2] A0_2;
     A0_2[1, 1] = hd_2;     A0_2[1, 2] = A[1, 2];
     A0_2[2, 1] = A[2, 1];  A0_2[2, 2] = -hd_2;
@@ -74,7 +75,7 @@ transformed parameters{
     real q12 = Q_inf[1, 2];
     real q22 = Q_inf[2, 2];
     for (u in 1:N_unique_lengths) {
-      matrix[2, 2] Phi = exp_2x2(mu_2, disc_2, A0_2, unique_lengths[u]);
+      matrix[2, 2] Phi = exp_2x2(mu_2, disc_2, det_2, A0_2, unique_lengths[u]);
       real p11 = Phi[1, 1]; real p12 = Phi[1, 2];
       real p21 = Phi[2, 1]; real p22 = Phi[2, 2];
       matrix[2, 2] V;
@@ -104,8 +105,15 @@ transformed parameters{
     }
     for (u in 1:N_unique_lengths) {
       real dt = unique_lengths[u];
-      vector[3] cc = exp_3x3_coeffs(mu_3, p_3, q_3, b_norm_3, dt);
-      matrix[3, 3] Phi = add_diag(cc[2] * B_3 + cc[3] * B2_3, cc[1]);
+      matrix[3, 3] Phi;
+      // Repeated squaring in the polynomial basis can lose precision well
+      // before the Taylor step overflows, especially for clustered slow rates.
+      if (b_norm_3 * dt <= 32.0) {
+        vector[3] cc = exp_3x3_coeffs(mu_3, p_3, q_3, b_norm_3, dt);
+        Phi = add_diag(cc[2] * B_3 + cc[3] * B2_3, cc[1]);
+      } else {
+        Phi = matrix_exp(A * dt);
+      }
       matrix[3, 3] V_raw = Q_inf - Phi * Q_inf * Phi';
       matrix[3, 3] V = 0.5 * (V_raw + V_raw');
       A_delta_cache[u] = Phi;

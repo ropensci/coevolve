@@ -61,22 +61,29 @@ def ksolve(A, Q, J):
     return 0.5 * (X + X.T)
 
 
-def matrix_exp_batch(A_scaled, n_terms=3, n_squarings=4):
-    """Matrix exponential via scaling-and-squaring (batched).
+def matrix_exp_batch(A_dt):
+    """Batched exp(A * dt) with a bounded Taylor step for ordinary branches."""
+    def taylor(x):
+        x = x / 16.0
+        eye = jnp.eye(x.shape[-1], dtype=x.dtype)
+        # Degree eight, grouped in powers of x^3 for four matrix products.
+        x2 = x @ x
+        x3 = x2 @ x
+        low = eye + x + x2 / 2.0
+        mid = eye / 6.0 + x / 24.0 + x2 / 120.0
+        high = eye / 720.0 + x / 5040.0 + x2 / 40320.0
+        result = low + x3 @ (mid + x3 @ high)
+        for _ in range(4):
+            result = result @ result
+        return result
 
-    Computes exp(A_scaled * 2^n_squarings) using Horner's method
-    for the Taylor polynomial, then squaring n_squarings times.
-    """
-    shape = A_scaled.shape
-    eye = jnp.broadcast_to(jnp.eye(shape[-1])[None, :, :], shape)
-    # Horner: I + A*(1/1! + A*(1/2! + A*(1/3!)))
-    S = eye * (1.0 / 6.0)
-    S = jnp.matmul(A_scaled, S) + eye * 0.5
-    S = jnp.matmul(A_scaled, S) + eye
-    S = jnp.matmul(A_scaled, S) + eye
-    for _ in range(n_squarings):
-        S = jnp.matmul(S, S)
-    return S
+    # One decision for the batch keeps the fast path free of Padé solves.
+    return jax.lax.cond(
+        jnp.max(jnp.sum(jnp.abs(A_dt), axis=-1)) <= 4.0,
+        taylor,
+        lambda x: jax.scipy.linalg.expm(x, max_squarings=32),
+        A_dt,
+    )
 
 
 def mvn_chol_logp(value, chol):
@@ -249,7 +256,7 @@ def raw_to_cholesky(raw_vec, n):
     """Convert unconstrained vector to Cholesky factor via stick-breaking.
 
     Returns (L, log_det_jacobian) where L is lower-triangular with positive
-    diagonal, and log_det_jacobian accounts for the tanh transform.
+    diagonal. The Jacobian includes both tanh and the row-wise scaling.
     """
     if n == 1:
         return jnp.eye(1), 0.0
@@ -266,6 +273,10 @@ def raw_to_cholesky(raw_vec, n):
             cum_sq = 0.0
             for j in range(i):
                 remainder = jnp.sqrt(jnp.maximum(1.0 - cum_sq, 1e-10))
+                # As in Stan's cholesky_corr_constrain, each entry after
+                # the first in a row is scaled by the remaining row norm.
+                if j > 0:
+                    jac = jac + jnp.log(remainder)
                 L = L.at[i, j].set(z[idx] * remainder)
                 cum_sq = cum_sq + L[i, j] ** 2
                 idx += 1
@@ -341,7 +352,8 @@ class CoevJaxModel:
         self.N_seg = int(data["N_seg"])
         self.N_obs = int(data["N_obs"])
 
-        self.distributions = list(data["distributions"])
+        # reticulate converts a length-one R vector to a scalar.
+        self.distributions = np.atleast_1d(data["distributions"]).tolist()
         self.prior_specs = data["prior_specs"]
         self.effects_mat = np.asarray(data["effects_mat"], dtype=np.int32)
         self.n_offdiag = int(data["n_offdiag"])
@@ -419,7 +431,7 @@ class CoevJaxModel:
         self.tip_id = np.asarray(data["tip_id"], dtype=np.int32)
         self.unique_lengths = jnp.array(
             data["unique_lengths"], dtype=jnp.float64
-        )
+        ).reshape(-1)
         self.length_index = np.asarray(data["length_index"], dtype=np.int32)
         self.tip_to_seg = np.asarray(data["tip_to_seg"], dtype=np.int32)
 
@@ -724,12 +736,22 @@ class CoevJaxModel:
         Returns (A_delta_cache, L_VCV_cache, b_delta_cache).
         """
         J = self.J
-        eye_J = jnp.eye(J)
+        if J == 1:
+            # Match Stan's scalar cache without subtracting near-equal values.
+            a = A_mat[0, 0]
+            x = a * self.unique_lengths
+            phi = jnp.exp(x)
+            variance = -Q_inf[0, 0] * jnp.expm1(2.0 * x)
+            intercept = jnp.expm1(x) * (params["b"][0] / a)
+            return (
+                phi[:, None, None],
+                jnp.sqrt(variance)[:, None, None],
+                intercept[:, None],
+            )
 
+        eye_J = jnp.eye(J)
         # Batched matrix exponential over unique branch lengths
-        A_dt = A_mat[None, :, :] * (
-            self.unique_lengths[:, None, None] / 16.0
-        )
+        A_dt = A_mat[None, :, :] * self.unique_lengths[:, None, None]
         A_delta_cache = matrix_exp_batch(A_dt)
 
         # VCV = Q_inf - A_delta @ Q_inf @ A_delta'  (symmetrized)

@@ -128,13 +128,15 @@ functions {
   {{#j_is_2}}
 
   // Closed-form 2x2 matrix exponential via Putzer/Euler decomposition
-  matrix exp_2x2(real mu, real disc, matrix A0, real dt) {
+  matrix exp_2x2(real mu, real disc, real det_A, matrix A0, real dt) {
     real disc_t2 = disc * dt * dt;
     real c0;
     real s0;
     if (disc_t2 > 1e-8) {
       real w = sqrt(disc);
-      real ep = exp((mu + w) * dt);
+      // mu < 0. Use the product of the eigenvalues to avoid cancellation
+      // in the slow rate mu + w when the two time scales are far apart.
+      real ep = exp((det_A / (mu - w)) * dt);
       c0 = 0.5 * ep * (1.0 + exp(-2.0 * w * dt));
       s0 = -0.5 * ep * expm1(-2.0 * w * dt) / w;
     } else if (disc_t2 < -1e-8) {
@@ -180,12 +182,11 @@ functions {
   // exp((mu * I + B) * dt) where tr(B) = 0 and B^3 = q * I - p * B
   vector exp_3x3_coeffs(real mu, real p, real q, real b_norm, real dt) {
     int s = 0;
+    // The caller bounds ||B||_inf * dt by 32, hence at most 9 squarings.
     real scaled = b_norm * dt;
-    if (!is_nan(scaled) && !is_inf(scaled)) {
-      while (scaled > 0.125 && s < 30) {
-        scaled *= 0.5;
-        s += 1;
-      }
+    while (scaled > 0.0625) {
+      scaled *= 0.5;
+      s += 1;
     }
     real h = dt / (2.0 ^ s);
     real h2 = h * h;
