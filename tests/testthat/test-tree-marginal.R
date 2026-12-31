@@ -31,6 +31,31 @@ test_that("the marginal model is opt-in and restricted to supported data", {
   expect_false(can_marginalize(within(d, length_index[1, 2] <- 0), v, list()))
 })
 
+test_that("the mixed marginal model compiles and recovers draws", {
+  skip_on_cran()
+  skip_if_not_installed("cmdstanr", minimum_version = "0.9.0")
+  skip_if(inherits(try(cmdstanr::cmdstan_path(), silent = TRUE), "try-error"),
+          "CmdStan is unavailable")
+
+  # Exercise the installed user header and generated quantities in regular CI.
+  args <- list(marginalize = TRUE, chains = 1L, seed = 712L,
+               iter_warmup = 100L, iter_sampling = 10L, refresh = 0L)
+  fit <- do.call(coev_fit, c(tree_example(TRUE), args))
+  expect_true(fit$marginalized)
+  expect_match(fit$stan_code, "coev_table2(", fixed = TRUE)
+  expect_equal(dim(fit$fit$draws("tip_z", format = "draws_matrix")), c(10, 4))
+
+  p <- extract_samples(fit)
+  expect_false("tip_z" %in% names(p))
+  expect_equal(dim(p$eta), c(10, 1, 7, 2))
+  expect_equal(dim(p$eta_anc), c(10, 1, 2))
+  expect_equal(dim(p$z_drift), c(10, 1, 2, 2))
+  expect_equal(dim(p$terminal_drift), c(10, 1, 4, 2))
+  expect_equal(dim(p$yrep), c(10, 1, 4, 2))
+  expect_true(all(is.finite(unlist(p))))
+  expect_true(all(p$yrep[, , , 2] %in% 1:4))
+})
+
 # Independent dense oracle. At A = -I and Q = I the traits decouple.
 # Setting every ordinal innovation to zero fixes all ordinal predictors at
 # zero. Condition *jointly* on the tips, retaining cross-node covariance.
