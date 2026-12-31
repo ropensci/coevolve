@@ -296,7 +296,10 @@ coev_make_stancode <- function(data, variables, id, tree,
     "\n\n",
     write_gen_quantities_block(data, distributions, id, lon_lat,
                                measurement_error, estimate_correlated_drift,
-                               estimate_residual, log_lik, conditional_ncp)
+                               estimate_residual, log_lik, conditional_ncp,
+                               recover_tip_state(
+                                 data, id, tree, distributions, partition_tdrift
+                               ))
   )
   #' @srrstats {BS2.2, BS2.3, BS2.4, BS2.5} Checking distributional parameters
   #'   by confirming that the Stan code is syntactically correct
@@ -869,7 +872,8 @@ write_gen_quantities_block <- function(data, distributions, id, lon_lat,
                                        measurement_error,
                                        estimate_correlated_drift,
                                        estimate_residual, log_lik,
-                                       conditional_ncp = FALSE) {
+                                       conditional_ncp = FALSE,
+                                       recover_tip = FALSE) {
   # check if repeated
   repeated <- any(duplicated(data[, id])) && estimate_residual
   # terminal drift cov matrix
@@ -917,7 +921,7 @@ write_gen_quantities_block <- function(data, distributions, id, lon_lat,
   init_tdrifts <- FALSE
   set_residuals <- FALSE
   set_tdrifts <- FALSE
-  if (log_lik) {
+  if (log_lik || recover_tip) {
     if (repeated) {
       init_residuals <- TRUE
       set_residuals <- set
@@ -1017,6 +1021,11 @@ write_gen_quantities_block <- function(data, distributions, id, lon_lat,
       seq_along(distributions),
       function(j) {
         list(
+          score = if (recover_tip && distributions[j] != "normal") {
+            list(j = j, term = write_log_lik_statement(distributions[j], j))
+          } else {
+            FALSE
+          },
           log_lik = if (log_lik) {
             list(
               j = j,
@@ -1037,6 +1046,15 @@ write_gen_quantities_block <- function(data, distributions, id, lon_lat,
     filepath = "stan/templates/07-generated-quantities.stan",
     data = list(
       log_lik = log_lik,
+      recover_tip = recover_tip,
+      recover_gaussian = recover_tip && "normal" %in% distributions,
+      tip_offset = if (is.null(lon_lat)) "" else " + dist_v[tip_id[i], ]'",
+      recovery_chol = ncp_cov_matrix_perm(measurement_error),
+      prior_tip_chol = if (is.null(measurement_error)) {
+        "L_VCV_tips[t,tip_id[i]]"
+      } else {
+        paste0("cholesky_decompose(", terminal_drift_cov_matrix, ")")
+      },
       estimate_correlated_drift = estimate_correlated_drift,
       repeated = repeated,
       terminal_drift_cov_matrix = terminal_drift_cov_matrix,

@@ -814,3 +814,23 @@ has_latent_terminal_drift <- function(data, variables, distributions) {
     (any(distributions != "normal") ||
        anyNA(data[, normal_vars, drop = FALSE]))
 }
+
+# One independent mixture assignment per observed taxon. Fully observed
+# Gaussian rows have no latent coordinates to recover.
+recover_tip_state <- function(data, id, tree, distributions, latent) {
+  inherits(tree, "multiPhylo") && length(tree) > 1L &&
+    !anyDuplicated(data[, id]) && (latent || !("normal" %in% distributions))
+}
+
+# Keep the tree axis expected by the plotting and intervention helpers.
+# Older fits and explicit tree-specific plots retain branch predictions.
+tip_draws <- function(draws, object, tree_id = NULL) {
+  if (is.null(tree_id) && "tip_state" %in% names(draws)) {
+    x <- draws$tip_state
+    dim(x) <- c(1L, dim(x))
+    return(x)
+  }
+  x <- draws$eta[, seq_len(object$stan_data$N_tips), ]
+  if (!is.null(tree_id)) x <- x[tree_id, , ]
+  x
+}

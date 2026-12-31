@@ -111,7 +111,9 @@ coev_plot_predictive_check <- function(object, variables = NULL,
     }
   }
   # get posterior predictions
-  post <- posterior::as_draws_rvars(object$fit$draws(variables = "yrep"))
+  mixture <- is.null(tree_id) && isTRUE(object$has_yrep_mix)
+  variable <- if (mixture) "yrep_mix" else "yrep"
+  post <- posterior::as_draws_rvars(object$fit$draws(variables = variable))
   # get draws ids
   if (is.null(ndraws)) {
     draws_ids <- seq_len(object$nsamples)
@@ -150,10 +152,10 @@ coev_plot_predictive_check <- function(object, variables = NULL,
     miss <- object$stan_data$miss[, variable]
     y[miss == 1] <- NA
     # combine draws from multiple trees, if applicable
-    yrep <- posterior::as_draws_matrix(
+    pred <- if (mixture) post$yrep_mix[, var_id] else
       post$yrep[tree_ids[1], , var_id]
-    )[draws_ids, ]
-    if (length(tree_ids) > 1) {
+    yrep <- posterior::as_draws_matrix(pred)[draws_ids, , drop = FALSE]
+    if (!mixture && length(tree_ids) > 1) {
       for (i in 2:length(tree_ids)) {
         yrep <-
           rbind(

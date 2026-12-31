@@ -180,6 +180,25 @@
 #' @details Fit a Bayesian dynamic coevolutionary model in Stan. A general
 #'   overview is provided in the vignette \code{vignette("coevolve")}
 #'
+#'   \bold{Multiple trees and latent tip values}
+#'
+#'   For one observation per taxon the tree mixture has equal weights for
+#'   each row. With non-Gaussian responses or missing Gaussian values,
+#'   \code{extract_samples()} returns \code{tip_tree} (one-based tree index)
+#'   and \code{tip_state} (draws by observation by trait). In each posterior
+#'   draw the observed Gaussian marginal and the other observed responses
+#'   determine the probability of selecting each tree. All traits in a row
+#'   come from the same selected tree. Gaussian entries are observations
+#'   or imputations on the fitted measurement scale. Other entries are
+#'   realized linear predictors. Prior draws select a tree uniformly.
+#'
+#'   Default tip summaries use these states. The branch predictions in
+#'   \code{eta} remain tree-specific. For predictive checks \code{yrep_mix}
+#'   selects a fresh uniform tree per row from the tree-specific replicates
+#'   in \code{yrep}. The optional \code{log_lik} retains its equal-weight
+#'   cell-wise definition. Single-tree fits, fully observed Gaussian models
+#'   and repeated observations retain their previous output structure.
+#'
 #'   \bold{Available response distributions}
 #'
 #'   Variables that should coevolve in the model are declared in the
@@ -481,8 +500,8 @@ coev_fit <- function(data, variables, id, tree,
     draws_obj <- model$draws()
     nsamples <- posterior::ndraws(draws_obj)
     # check if lp__ exists (cmdstanr typically includes it)
-    stan_vars <- posterior::variables(draws_obj)
-    has_lp__ <- "lp__" %in% stan_vars
+    stan_variables <- posterior::variables(draws_obj)
+    has_lp__ <- "lp__" %in% stan_variables
   }
   # return object of class 'coevfit'
   out <-
@@ -511,6 +530,7 @@ coev_fit <- function(data, variables, id, tree,
       backend = if (identical(nuts_sampler, "stan"))
         "cmdstanr" else "nutpie",
       nsamples = nsamples,
+      has_yrep_mix = any(startsWith(stan_variables, "yrep_mix[")),
       has_lp__ = has_lp__
     )
   class(out) <- "coevfit"

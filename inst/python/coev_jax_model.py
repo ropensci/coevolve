@@ -340,7 +340,7 @@ class CoevJaxModel:
         self.N_seg = int(data["N_seg"])
         self.N_obs = int(data["N_obs"])
 
-        self.distributions = list(data["distributions"])
+        self.distributions = list(np.atleast_1d(data["distributions"]))
         self.prior_specs = data["prior_specs"]
         self.effects_mat = np.asarray(data["effects_mat"], dtype=np.int32)
         self.n_offdiag = int(data["n_offdiag"])
@@ -386,6 +386,7 @@ class CoevJaxModel:
         # observed Gaussian variables first, then latent drift
         # (cf. Stan 03-transformed-data.stan)
         self.conditional_ncp = bool(int(data.get("conditional_ncp", 0)))
+        self.recover_tip = bool(int(data.get("recover_tip", 0)))
         self.partition_tdrift = bool(
             data.get("partition_tdrift", self.conditional_ncp)
         )
@@ -596,6 +597,10 @@ class CoevJaxModel:
         if self.repeated:
             vs.append(("sigma_residual", (J,)))
             vs.append(("cor_residual", (J, J)))
+        if self.recover_tip:
+            vs.extend([("tip_tree", (self.N_obs,)),
+                       ("tip_state", (self.N_obs, J)),
+                       ("yrep_mix", (self.N_obs, J))])
         vs.append(("yrep", (self.N_tree, self.N_obs, J)))
         if self.log_lik:
             vs.append(("log_lik", (self.N_obs * J,)))
@@ -1015,7 +1020,7 @@ class CoevJaxModel:
     # ------------------------------------------------------------------
 
     def _likelihood(self, params, eta, tip_L_VCV, tdrift, residual_v,
-                    L_residual, dist_v=None):
+                    L_residual, dist_v=None, recover=False):
         """Compute the log-likelihood contribution.
 
         Trees are processed in parallel via jax.vmap, replacing the
@@ -1173,6 +1178,13 @@ class CoevJaxModel:
 
                 obs_lp = obs_lp + jnp.where(self.miss[:, j0] == 0, ll, 0.0)
 
+            if recover:
+                # Only the observation score enters posterior assignment.
+                drift = tdrift_vec if has_normal else tdrift_t[tid]
+                tip = eta_obs + drift
+                if dist_v is not None:
+                    tip = tip + dist_v[tid]
+                return obs_lp, tip
             return obs_lp, latent_lp
 
         # Prepare inputs with leading N_tree axis for vmap.
@@ -1190,10 +1202,13 @@ class CoevJaxModel:
         )
 
         # vmap over the leading N_tree axis of each input.
-        all_tree_lps, latent_lps = jax.vmap(
+        results = jax.vmap(
             _one_tree, in_axes=(0, 0, 0, 0)
         )(eta, tip_L_VCV, tdrift_batched, terminal_drift_batched)
 
+        if recover:
+            return results
+        all_tree_lps, latent_lps = results
         return (
             jnp.sum(jax.scipy.special.logsumexp(all_tree_lps, axis=0)
                     - jnp.log(self.N_tree))
@@ -1358,6 +1373,19 @@ class CoevJaxModel:
     # Posterior predictions  (cf. Stan 07-generated-quantities.stan)
     # ------------------------------------------------------------------
 
+    def _prediction_chol(self, tip_L_VCV):
+        """Unconditional terminal covariance on the measurement scale."""
+        J = self.J
+        # terminal_drift_rep[t,i] = cholesky_decompose(VCV_tips[t,i]) * z
+        L_tip = tip_L_VCV
+        if self.has_measurement_error and not self.repeated:
+            VCV_tip = jnp.matmul(L_tip, L_tip.transpose(0, 1, 3, 2))
+            se_diag = (
+                self.se_by_tip[:, :, None] * jnp.eye(J)[None, :, :]
+            )
+            L_tip = jnp.linalg.cholesky(VCV_tip + se_diag[None, :, :, :])
+        return L_tip
+
     def _generate_yrep(self, params, eta, tip_L_VCV, dist_v, L_residual, key):
         """Draw posterior predictions for every observation and tree.
 
@@ -1372,14 +1400,7 @@ class CoevJaxModel:
         tid = self.tip_id
         key_drift, key_resid, key_obs = jax.random.split(key, 3)
 
-        # terminal_drift_rep[t,i] = cholesky_decompose(VCV_tips[t,i]) * z
-        L_tip = tip_L_VCV
-        if self.has_measurement_error and not self.repeated:
-            VCV_tip = jnp.matmul(L_tip, L_tip.transpose(0, 1, 3, 2))
-            se_diag = (
-                self.se_by_tip[:, :, None] * jnp.eye(J)[None, :, :]
-            )
-            L_tip = jnp.linalg.cholesky(VCV_tip + se_diag[None, :, :, :])
+        L_tip = self._prediction_chol(tip_L_VCV)
         drift_rep = jnp.einsum(
             "tijk,tik->tij",
             L_tip,
@@ -1581,11 +1602,31 @@ class CoevJaxModel:
             tdrift, residual_v, dist_v = self._transformed_params(
                 params, tip_L_VCV, L_residual
             )
-            vals.append(
-                self._generate_yrep(
-                    params, eta, tip_L_VCV, dist_v, L_residual, key
-                )
+            if self.recover_tip:
+                key, assign_key, rep_key = jax.random.split(key, 3)
+            rep = self._generate_yrep(
+                params, eta, tip_L_VCV, dist_v, L_residual, key
             )
+            if self.recover_tip:
+                if self.prior_only:
+                    tid = self.tip_id
+                    scores = jnp.zeros((self.N_tree, self.N_obs))
+                    tips = eta[:, tid] + jnp.einsum(
+                        "tijk,tik->tij", self._prediction_chol(tip_L_VCV)[:, tid],
+                        params["terminal_drift"][:, tid]
+                    )
+                    if dist_v is not None:
+                        tips = tips + dist_v[tid]
+                else:
+                    scores, tips = self._likelihood(
+                        params, eta, tip_L_VCV, tdrift, residual_v,
+                        L_residual, dist_v, recover=True
+                    )
+                rows = jnp.arange(self.N_obs)
+                tree = jax.random.categorical(assign_key, scores, axis=0)
+                fresh = jax.random.randint(rep_key, rows.shape, 0, self.N_tree)
+                vals.extend([tree + 1, tips[tree, rows], rep[fresh, rows]])
+            vals.append(rep)
             if self.log_lik:
                 vals.append(
                     self._generate_log_lik(

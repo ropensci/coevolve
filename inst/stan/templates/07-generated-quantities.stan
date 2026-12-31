@@ -3,6 +3,11 @@ generated quantities{
   {{#log_lik}}
   vector[N_obs*J] log_lik; // log-likelihood
   {{/log_lik}}
+  {{#recover_tip}}
+  array[N_obs] int tip_tree;
+  matrix[N_obs, J] tip_state;
+  matrix[N_obs, J] yrep_mix;
+  {{/recover_tip}}
   array[N_tree,N_obs,J] real yrep; // predictive checks
   {{#estimate_correlated_drift}}
   matrix[J,J] cor_R; // correlated drift
@@ -24,6 +29,10 @@ generated quantities{
       }
     }
     for (i in 1:N_obs) {
+      {{#recover_tip}}
+      vector[N_tree] score = rep_vector(0, N_tree);
+      array[N_tree] vector[J] candidate;
+      {{/recover_tip}}
       {{#log_lik}}
       array[N_tree,N_obs,J] real lp = rep_array(0.0, N_tree, N_obs, J);
       {{/log_lik}}
@@ -72,6 +81,15 @@ generated quantities{
         {{#is_not_normal_and_normal_absent}}
         tdrifts[{{j}}] = tdrift[t,tip_id[i]][{{j}}];
         {{/is_not_normal_and_normal_absent}}
+        {{#recover_gaussian}}
+        // The auxiliary densities cancel in the assignment probabilities.
+        if (!prior_only && n_tdrift_obs[i] > 0) {
+          int k = n_tdrift_obs[i];
+          matrix[J,J] L = {{recovery_chol}};
+          score[t] = multi_normal_cholesky_lpdf(
+            head(tdrifts[tdrift_perm[i]], k) | rep_vector(0, k), L[1:k, 1:k]);
+        }
+        {{/recover_gaussian}}
         {{#conditional_ncp}}
         tdrifts = ncp_terminal_drift(tdrifts, {{cov_matrix_perm}}, tdrift_perm[i], n_tdrift_obs[i]);
         {{/conditional_ncp}}
@@ -99,7 +117,17 @@ generated quantities{
         sigma_cond = sqrt(1 / diagonal(cov_inv));
         {{/no_repeated}}
         {{/set_mu_cond_and_sigma_cond}}
+        {{#recover_tip}}
+        candidate[t] = eta[t,tip_id[i]]{{tip_offset}} + tdrifts;
+        if (prior_only) {
+          candidate[t] = eta[t,tip_id[i]]{{tip_offset}}
+            + {{prior_tip_chol}} * terminal_drift[t][tip_id[i], ]';
+        }
+        {{/recover_tip}}
         {{#posterior_preds_and_log_liks}}
+        {{#score}}
+        if (!prior_only && miss[i,{{j}}] == 0) score[t] += {{term}};
+        {{/score}}
         {{#log_lik}}
         if (miss[i,{{j}}] == 0) lp[t,i,{{j}}] = {{log_lik_statement}};
         {{/log_lik}}
@@ -108,6 +136,16 @@ generated quantities{
         {{/yrep}}
         {{/posterior_preds_and_log_liks}}
       }
+      {{#recover_tip}}
+      {
+        // Recover the whole fitted vector together. A new row draws a
+        // fresh tree from the original uniform mixture.
+        int rep_tree = categorical_rng(rep_vector(1.0 / N_tree, N_tree));
+        tip_tree[i] = categorical_logit_rng(score);
+        tip_state[i, ] = candidate[tip_tree[i]]';
+        for (j in 1:J) yrep_mix[i,j] = yrep[rep_tree,i,j];
+      }
+      {{/recover_tip}}
       {{#log_lik}}
       for (j in 1:J) log_lik_temp[i,j] = log_sum_exp(lp[,i,j]) - log(N_tree);
       {{/log_lik}}

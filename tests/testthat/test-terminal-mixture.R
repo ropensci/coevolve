@@ -15,7 +15,7 @@ terminal_fixture <- function() {
 
 # At zero unconstrained parameters A = -I, Q = I, and all tip means are
 # zero. Compute the change in density from moving just the terminal matrix.
-check_terminal_mixture <- function(sd, n, lp, grad, pointwise) {
+check_terminal_mixture <- function(sd, n, lp, grad, expand) {
   zero <- numeric(n)
   base <- lp(zero)
   # Last parameter is array[N_tree] matrix[N_tips, J] terminal_drift.
@@ -24,13 +24,13 @@ check_terminal_mixture <- function(sd, n, lp, grad, pointwise) {
   for (k in ix[1, , ]) {
     u <- zero
     u[k] <- 100
-    expect_equal(lp(u) - base, -5000, tolerance = 1e-10)
-    expect_equal(grad(u)[k], -100, tolerance = 1e-10)
+    testthat::expect_equal(lp(u) - base, -5000, tolerance = 1e-10)
+    testthat::expect_equal(grad(u)[k], -100, tolerance = 1e-10)
   }
   # Each observed Gaussian slot is unused padding with exactly one prior.
   u <- zero
   u[ix[2, 2, ]] <- c(1, -2)
-  expect_equal(lp(u) - base, -2.5, tolerance = 1e-10)
+  testthat::expect_equal(lp(u) - base, -2.5, tolerance = 1e-10)
 
   # Unequal conditional scales. Form the mixture independently for each row
   # so a single tree choice shared across rows also fails this check.
@@ -48,15 +48,36 @@ check_terminal_mixture <- function(sd, n, lp, grad, pointwise) {
       log(mean(gaussian * binary)) - log(mean(gaussian * 0.5))
     cell[i, ] <- log(c(mean(binary), mean(gaussian)))
   }
-  expect_equal(lp(u) - base, expected, tolerance = 1e-5)
-  expect_equal(as.numeric(pointwise(u)), as.vector(cell), tolerance = 1e-5)
+  testthat::expect_equal(lp(u) - base, expected, tolerance = 1e-5)
+  out <- expand(u)
+  yrep <- array(out$yrep, c(sd$N_tree, sd$N_obs, sd$J))
+  testthat::expect_equal(as.numeric(out$log_lik), as.vector(cell),
+                         tolerance = 1e-5)
+  for (i in 2:sd$N_obs) {
+    t <- out$tip_tree[i]
+    testthat::expect_true(t %in% seq_len(sd$N_tree))
+    dt <- sd$ts[t, sd$tip_to_seg[t, i]]
+    x <- u[ix[i, 1, t]] * sqrt(-expm1(-2 * dt) / 2)
+    testthat::expect_equal(unname(out$tip_state[i, 1]), x, tolerance = 1e-5)
+    testthat::expect_equal(unname(out$tip_state[i, 2]), unname(sd$y[i, 2]))
+    same <- function(j) all(out$yrep_mix[i, ] == yrep[j, i, ])
+    testthat::expect_true(any(vapply(1:2, same, logical(1))))
+  }
+  # Force opposing Bernoulli scores. The wrong component has negligible
+  # probability in each row, and the auxiliary densities are identical.
+  extreme <- zero
+  extreme[ix[2:3, 1, 1]] <- -1000
+  extreme[ix[2:3, 1, 2]] <- 1000
+  selected <- expand(extreme)$tip_tree
+  testthat::expect_equal(as.numeric(selected)[2:3], c(2, 1))
   k <- ix[2, 1, 1]
   h <- zero
   h[k] <- 1e-5
-  expect_equal(grad(u)[k], (lp(u + h) - lp(u - h)) / 2e-5, tolerance = 1e-6)
+  fd <- (lp(u + h) - lp(u - h)) / 2e-5
+  testthat::expect_equal(grad(u)[k], fd, tolerance = 1e-6)
 }
 
-test_that("Stan scores every terminal innovation once outside the tree mixture", {
+test_that("Stan scores all innovations and recovers one tip per row", {
   skip_on_cran()
   args <- terminal_fixture()
   sd <- do.call(coev_make_standata, args)
@@ -67,11 +88,11 @@ test_that("Stan scores every terminal innovation once outside the tree mixture",
   check_terminal_mixture(
     sd, n, function(u) as.numeric(fit$log_prob(u)),
     function(u) as.numeric(fit$grad_log_prob(u)),
-    function(u) fit$constrain_variables(u, generated_quantities = TRUE)$log_lik
+    function(u) fit$constrain_variables(u, generated_quantities = TRUE)
   )
 })
 
-test_that("JAX scores every terminal innovation once outside the tree mixture", {
+test_that("JAX scores all innovations and recovers one tip per row", {
   skip_on_cran()
   skip_if_not(check_jax_available())
   args <- terminal_fixture()
@@ -92,6 +113,30 @@ test_that("JAX scores every terminal innovation once outside the tree mixture", 
     sd, reticulate::py_to_r(model$ndim),
     function(u) reticulate::py_to_r(lp(np$array(u))$item()),
     function(u) as.numeric(reticulate::py_to_r(np$array(grad(np$array(u))))),
-    function(u) reticulate::py_to_r(expand(np$array(u)))$log_lik
+    function(u) reticulate::py_to_r(expand(np$array(u)))
   )
+})
+
+test_that("only unique multi-tree observations need latent tip recovery", {
+  args <- terminal_fixture()
+  recovery <- function(a) {
+    do.call(coev_make_model_config, a)$recover_tip == 1L
+  }
+  args$log_lik <- FALSE
+  expect_true(recovery(args))
+  single <- args
+  single$tree <- args$tree[[1]]
+  expect_false(recovery(single))
+  repeated <- args
+  repeated$data <- rbind(args$data, args$data[2, ])
+  expect_false(recovery(repeated))
+  repeated$estimate_residual <- FALSE
+  expect_false(recovery(repeated))
+  args$variables$x <- "bernoulli_logit"
+  args$data$x <- c(1L, 0L, 1L, 0L)
+  expect_true(recovery(args))
+  args$variables <- list(z = "normal", x = "normal")
+  expect_true(recovery(args))
+  args$data$z[1] <- 0
+  expect_false(recovery(args))
 })

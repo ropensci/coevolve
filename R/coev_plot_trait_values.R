@@ -71,25 +71,18 @@ coev_plot_trait_values <- function(object, variables = NULL, ndraws = 50,
     # For nutpie, extract draws first
     draws_obj <- object$fit$draws()
     draws_rvars <- posterior::as_draws_rvars(draws_obj)
-    eta <- draws_rvars$eta
   } else {
     # For cmdstanr, use as_draws_rvars method
     draws_rvars <- posterior::as_draws_rvars(object$fit)
-    eta <- draws_rvars$eta
   }
-  # initial rvars dimensions: [trees, nodes, variables]
-  # if particular tree defined, subset to that tree
-  if (!is.null(tree_id)) eta <- eta[tree_id, , ]
+  eta <- tip_draws(draws_rvars, object, tree_id)
+  n_trees <- dim(eta)[1]
   # average over tree(s)
   eta <- apply(
     eta, c(2, 3), function(x) {
       posterior::rvar(as.vector(posterior::draws_of(x)))
     }
   )
-  # new rvars dimensions: [nodes, variables]
-  # subset to taxa (remove internal nodes)
-  eta <- eta[1:object$stan_data$N_tips, ]
-  # new rvars dimensions: [tips, variables]
   # create dataset for plotting
   d <- tibble::tibble(tip = seq_len(nrow(eta)))
   for (j in seq_along(object$variables)) {
@@ -112,7 +105,7 @@ coev_plot_trait_values <- function(object, variables = NULL, ndraws = 50,
   # get model summary
   s <- summary(object)
   # get draws
-  all_draw_ids <- 1:(s$iter * s$chains * ifelse(is.null(tree_id), s$ntrees, 1))
+  all_draw_ids <- seq_len(s$iter * s$chains * n_trees)
   if (!is.null(ndraws)) {
     draw_ids <- sample(all_draw_ids, size = ndraws)
   } else {

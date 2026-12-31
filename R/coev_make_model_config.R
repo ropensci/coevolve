@@ -91,6 +91,9 @@ coev_make_model_config <- function(data, variables, id, tree,
     repeated                = as.integer(repeated),
     needs_terminal_drift    = as.integer(needs_terminal_drift),
     conditional_ncp         = as.integer(conditional_ncp),
+    recover_tip = as.integer(recover_tip_state(
+      data, id, tree, distributions, latent
+    )),
     partition_tdrift        = as.integer(latent && !anyDuplicated(data[, id])),
     residual_v              = as.integer(residual_v),
     estimate_correlated_drift = as.integer(estimate_correlated_drift),
