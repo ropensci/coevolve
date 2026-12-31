@@ -19,8 +19,14 @@ functions {
       real x12 = (-2.0 * a11 * a22 * Q[1, 2]
                   + a21 * a22 * Q[1, 1]
                   + a11 * a12 * Q[2, 2]) / denom;
-      real x11 = -(Q[1, 1] + 2.0 * a12 * x12) / (2.0 * a11);
-      real x22 = -(Q[2, 2] + 2.0 * a21 * x12) / (2.0 * a22);
+      // Solve each diagonal directly. Recovering it from x12 divides a
+      // near-cancelling difference by a potentially tiny diagonal of A.
+      real x11 = -((a22 * (a11 + a22) - a12 * a21) * Q[1, 1]
+                   - 2.0 * a12 * a22 * Q[1, 2]
+                   + a12 * a12 * Q[2, 2]) / denom;
+      real x22 = -((a11 * (a11 + a22) - a12 * a21) * Q[2, 2]
+                   - 2.0 * a11 * a21 * Q[1, 2]
+                   + a21 * a21 * Q[1, 1]) / denom;
       matrix[2, 2] X2;
       X2[1, 1] = x11; X2[1, 2] = x12;
       X2[2, 1] = x12; X2[2, 2] = x22;

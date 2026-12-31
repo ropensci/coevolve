@@ -131,6 +131,17 @@ test_that("closed-form J = 1, 2, 3, 4 match exact R SDE math", {
       )
     })
 
+    if (cfg$j == 2L) {
+      # A tiny diagonal need not make the Lyapunov operator singular.
+      # Check both trait orders with the residual and traversal tests below.
+      for (k in 1:2) {
+        u_small <- rep(0, n_upars)
+        u_small[k] <- log(1e-17)
+        u_small[3:4] <- c(-1, 1)
+        pts <- c(pts, list(u_small))
+      }
+    }
+
     # Singular A (det(A) == 0) must reject in transformed parameters rather
     # than silently propagating NaNs through closed-form Cholesky
     if (cfg$j >= 2L) {
