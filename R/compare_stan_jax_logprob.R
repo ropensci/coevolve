@@ -64,7 +64,7 @@ compare_stan_jax_logprob <- function(
   fit <- suppressWarnings(mod$sample(
     data = sd, chains = 1L, iter_warmup = 1L,
     iter_sampling = 1L, seed = seed, refresh = 0,
-    show_messages = FALSE, init = 0
+    show_messages = FALSE, init = 0, sig_figs = 18L
   ))
   n_upars <- ncol(posterior::as_draws_matrix(
     fit$unconstrain_draws(draws = fit$draws())

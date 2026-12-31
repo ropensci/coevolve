@@ -66,10 +66,15 @@ test_that("segment-indexed arrays use correct traversal indexing", {
     tree = authority$phylogeny
   )
 
-  # z_drift should be accessed by segment index (i-1 in the loop)
+  # z_drift should be sized to N_int and indexed via int_idx[t, i] only for
+  # internal segments (tip[t, i] == 0)
   expect_true(
-    grepl("z_drift\\[t, i-1\\]", sc),
-    info = "z_drift should use segment indexing"
+    grepl("array\\[N_tree, N_int\\] vector\\[J\\] z_drift;", sc),
+    info = "z_drift should only allocate internal segments"
+  )
+  expect_true(
+    grepl("z_drift\\[t, int_idx\\[t, i\\]\\]", sc),
+    info = "z_drift should use internal-segment mapping int_idx[t, i]"
   )
 
   # length_index should be accessed by segment index

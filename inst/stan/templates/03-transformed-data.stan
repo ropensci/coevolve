@@ -11,6 +11,8 @@ transformed data {
   array[N_obs] int n_tdrift_obs; // number of observed gaussian variables
   array[N_obs] int tdrift_perm_identity; // is tdrift_perm the identity?
   {{/conditional_ncp}}
+  int<lower=0> N_int = N_seg - 1 - N_tips; // number of internal segments
+  array[N_tree, N_seg] int int_idx = rep_array(0, N_tree, N_seg);
   {{#variable_seq}}
   obs{{j}} = col(y, {{j}})[which_equal(col(miss, {{j}}), 0)];
   {{/variable_seq}}
@@ -42,5 +44,14 @@ transformed data {
     }
   }
   {{/conditional_ncp}}
+  for (t in 1:N_tree) {
+    int c = 0;
+    for (i in 2:N_seg) {
+      if (tip[t, i] == 0) {
+        c += 1;
+        int_idx[t, i] = c;
+      }
+    }
+  }
 
 }
