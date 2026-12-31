@@ -391,7 +391,7 @@ render_stan_template <- function(filepath, data = list()) {
 #' @noRd
 write_functions_block <- function(lon_lat, dist_k, dist_cov,
                                   conditional_ncp = FALSE,
-                                  n_var = 2L) {
+                                  n_var = 2L, marginal = FALSE) {
   # functions for approximate gaussian processes
   approximate_gps <- FALSE
   if (!is.null(lon_lat) && !is.na(dist_k)) {
@@ -407,6 +407,7 @@ write_functions_block <- function(lon_lat, dist_k, dist_cov,
   render_stan_template(
     filepath = "stan/templates/01-functions.stan",
     data = list(
+      marginal = marginal,
       approximate_gps = approximate_gps,
       conditional_ncp = conditional_ncp,
       j_is_2 = n_var == 2L,

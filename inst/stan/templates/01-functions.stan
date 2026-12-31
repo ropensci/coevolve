@@ -1,4 +1,9 @@
 functions {
+  {{#marginal}}
+  array[] matrix coev_table2(real mu, real disc, real determinant_A,
+                             matrix A0, matrix h, vector ainvb,
+                             data array[] real dt);
+  {{/marginal}}
 
   // Solver for the asymptotic covariance matrix (A * X + X * A' = -Q),
   // with exact closed-form solutions for d = 1, 2, 3 and Charles Driver's

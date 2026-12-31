@@ -55,6 +55,7 @@ Imports:
     stats,
     stringr,
     tidyr,
+    tools,
     whisker
 VignetteBuilder: knitr
 Depends: 
