@@ -269,6 +269,8 @@ coev_make_stancode <- function(data, variables, id, tree,
   conditional_ncp <- use_conditional_ncp( # nolint: object_usage_linter.
     data, variables, distributions, id
   )
+  partition_tdrift <- !anyDuplicated(data[, id]) &&
+    has_latent_terminal_drift(data, variables, distributions)
   # put stan code together
   sc <- paste0(
     "// Generated with coevolve ",
@@ -278,7 +280,7 @@ coev_make_stancode <- function(data, variables, id, tree,
     "\n\n",
     write_data_block(measurement_error, lon_lat, dist_k),
     "\n\n",
-    write_transformed_data_block(distributions, priors, conditional_ncp),
+    write_transformed_data_block(distributions, priors, partition_tdrift),
     "\n\n",
     write_parameters_block(data, variables, distributions, id, lon_lat, dist_k,
                            estimate_correlated_drift, estimate_residual),
@@ -289,20 +291,21 @@ coev_make_stancode <- function(data, variables, id, tree,
     "\n\n",
     write_model_block(data, distributions, id, lon_lat, priors,
                       measurement_error, estimate_correlated_drift,
-                      estimate_residual, prior_only, conditional_ncp),
+                      estimate_residual, prior_only, conditional_ncp,
+                      partition_tdrift),
     "\n\n",
     write_gen_quantities_block(data, distributions, id, lon_lat,
                                measurement_error, estimate_correlated_drift,
-                               estimate_residual, log_lik, conditional_ncp)
+                               estimate_residual, log_lik, conditional_ncp,
+                               recover_tip_state(
+                                 data, id, tree, distributions, partition_tdrift
+                               ))
   )
   #' @srrstats {BS2.2, BS2.3, BS2.4, BS2.5} Checking distributional parameters
   #'   by confirming that the Stan code is syntactically correct
   # check that stan code is syntactically correct
   # if not (likely due to invalid prior string) return error
-  cmdstanr::cmdstan_model(
-    stan_file = cmdstanr::write_stan_file(sc),
-    compile = FALSE
-  )$check_syntax(quiet = TRUE)
+  check_stan_syntax(sc)
   # produce warnings for gaussian processes and/or random effects
   if (!is.null(lon_lat)) {
     message(
@@ -342,6 +345,21 @@ coev_make_stancode <- function(data, variables, id, tree,
   }
   # return stan code
   sc
+}
+
+#' Check Stan syntax without compiling an executable
+#'
+#' @param code A Stan program as a character string.
+#' @returns Invisibly returns TRUE if the program is valid.
+#' @noRd
+check_stan_syntax <- function(code) {
+  stan_file <- cmdstanr::write_stan_file(code)
+  # CmdStanR 1.0 moved syntax checking out of the model constructor.
+  if ("check_syntax_stan_file" %in% getNamespaceExports("cmdstanr")) {
+    check <- getExportedValue("cmdstanr", "check_syntax_stan_file")
+    return(check(stan_file, quiet = TRUE))
+  }
+  cmdstanr::cmdstan_model(stan_file, compile = FALSE)$check_syntax(quiet = TRUE)
 }
 
 #' Internal function for rendering Stan code from whisker template
@@ -438,7 +456,7 @@ write_data_block <- function(measurement_error, lon_lat, dist_k) {
 #'
 #' @noRd
 write_transformed_data_block <- function(distributions, priors,
-                                         conditional_ncp = FALSE) {
+                                         partition_tdrift = FALSE) {
   # sequence of variables for template
   variable_seq <- lapply(seq_along(distributions), function(j) list(j = j))
   # negative binomial variables for template
@@ -456,7 +474,7 @@ write_transformed_data_block <- function(distributions, priors,
     data = list(
       variable_seq = variable_seq,
       neg_binomial_seq = neg_binomial_seq,
-      conditional_ncp = if (conditional_ncp) {
+      partition_tdrift = if (partition_tdrift) {
         list(
           is_normal_flags = paste(
             as.integer(distributions == "normal"), collapse = ", "
@@ -605,7 +623,8 @@ write_transformed_pars_block <- function(data, distributions, id, lon_lat,
 write_model_block <- function(data, distributions, id, lon_lat, priors,
                               measurement_error, estimate_correlated_drift,
                               estimate_residual, prior_only = FALSE,
-                              conditional_ncp = FALSE) {
+                              conditional_ncp = FALSE,
+                              partition_tdrift = conditional_ncp) {
   # check for repeated
   repeated <- any(duplicated(data[, id])) && estimate_residual
   # add priors for terminal_drift when:
@@ -722,9 +741,11 @@ write_model_block <- function(data, distributions, id, lon_lat, priors,
       "cholesky_decompose(add_diag(VCV_tips[t, tip_id[i]], se[i,]))",
       "L_VCV_tips[t, tip_id[i]]"
     )
-    set_tdrift$centred <- !conditional_ncp
-    set_tdrift$conditional_ncp <- if (conditional_ncp) {
-      list(cov_matrix_perm = ncp_cov_matrix_perm(measurement_error))
+    set_tdrift$partition_tdrift <- if (partition_tdrift) {
+      list(
+        cov_matrix_perm = ncp_cov_matrix_perm(measurement_error),
+        conditional_ncp = conditional_ncp
+      )
     } else {
       FALSE
     }
@@ -851,7 +872,8 @@ write_gen_quantities_block <- function(data, distributions, id, lon_lat,
                                        measurement_error,
                                        estimate_correlated_drift,
                                        estimate_residual, log_lik,
-                                       conditional_ncp = FALSE) {
+                                       conditional_ncp = FALSE,
+                                       recover_tip = FALSE) {
   # check if repeated
   repeated <- any(duplicated(data[, id])) && estimate_residual
   # terminal drift cov matrix
@@ -899,7 +921,7 @@ write_gen_quantities_block <- function(data, distributions, id, lon_lat,
   init_tdrifts <- FALSE
   set_residuals <- FALSE
   set_tdrifts <- FALSE
-  if (log_lik) {
+  if (log_lik || recover_tip) {
     if (repeated) {
       init_residuals <- TRUE
       set_residuals <- set
@@ -999,6 +1021,11 @@ write_gen_quantities_block <- function(data, distributions, id, lon_lat,
       seq_along(distributions),
       function(j) {
         list(
+          score = if (recover_tip && distributions[j] != "normal") {
+            list(j = j, term = write_log_lik_statement(distributions[j], j))
+          } else {
+            FALSE
+          },
           log_lik = if (log_lik) {
             list(
               j = j,
@@ -1019,6 +1046,15 @@ write_gen_quantities_block <- function(data, distributions, id, lon_lat,
     filepath = "stan/templates/07-generated-quantities.stan",
     data = list(
       log_lik = log_lik,
+      recover_tip = recover_tip,
+      recover_gaussian = recover_tip && "normal" %in% distributions,
+      tip_offset = if (is.null(lon_lat)) "" else " + dist_v[tip_id[i], ]'",
+      recovery_chol = ncp_cov_matrix_perm(measurement_error),
+      prior_tip_chol = if (is.null(measurement_error)) {
+        "L_VCV_tips[t,tip_id[i]]"
+      } else {
+        paste0("cholesky_decompose(", terminal_drift_cov_matrix, ")")
+      },
       estimate_correlated_drift = estimate_correlated_drift,
       repeated = repeated,
       terminal_drift_cov_matrix = terminal_drift_cov_matrix,

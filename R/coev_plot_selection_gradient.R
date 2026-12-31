@@ -159,7 +159,7 @@ coev_plot_selection_gradient <- function(object, var1, var2,
   }
   # medians and median absolute deviations for all variables
   eta  <- apply(
-    draws$eta[, 1:object$stan_data$N_tips, ], 3, posterior::rvar_median
+    tip_draws(draws, object), 3, posterior::rvar_median
   )
   meds <- unlist(lapply(eta, stats::median))
   mads <- unlist(lapply(eta, stats::mad))

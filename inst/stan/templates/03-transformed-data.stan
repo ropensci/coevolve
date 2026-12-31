@@ -6,18 +6,18 @@ transformed data {
   {{#neg_binomial_seq}}
   real inv_overdisp{{j}}; // best guess for phi{{j}}
   {{/neg_binomial_seq}}
-  {{#conditional_ncp}}
+  {{#partition_tdrift}}
   array[N_obs, J] int tdrift_perm; // observed gaussian variables first
   array[N_obs] int n_tdrift_obs; // number of observed gaussian variables
   array[N_obs] int tdrift_perm_identity; // is tdrift_perm the identity?
-  {{/conditional_ncp}}
+  {{/partition_tdrift}}
   {{#variable_seq}}
   obs{{j}} = col(y, {{j}})[which_equal(col(miss, {{j}}), 0)];
   {{/variable_seq}}
   {{#neg_binomial_seq}}
   inv_overdisp{{j}} = (mean(obs{{j}})^2) / (sd(obs{{j}})^2 - mean(obs{{j}}));
   {{/neg_binomial_seq}}
-  {{#conditional_ncp}}
+  {{#partition_tdrift}}
   {
     array[J] int is_normal = { {{is_normal_flags}} };
     for (i in 1:N_obs) {
@@ -41,6 +41,6 @@ transformed data {
       }
     }
   }
-  {{/conditional_ncp}}
+  {{/partition_tdrift}}
 
 }

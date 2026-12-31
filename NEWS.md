@@ -2,6 +2,20 @@
 
 ### Bug Fixes
 
+* Fixed the density of latent terminal innovations when fitting multiple trees
+  with one observation per taxon and mixed responses or missing Gaussian
+  values. Both Stan and JAX now give each tree's innovations their own
+  standard normal density. Tree likelihoods are averaged per observation,
+  and pointwise log likelihoods use the same equal weights. Missing cells
+  contribute zero to the pointwise output. Refit affected models.
+
+* For multi-tree models with one row per taxon and latent tip values,
+  `tip_tree` and `tip_state` recover one posterior tree and realized vector
+  per row. Default tip summaries use that vector. Predictive checks use
+  `yrep_mix`, which draws a new tree for each replicate row. An explicit
+  tree ID still requests that tree's predictions. Repeated observations
+  keep their previous behavior.
+
 * Fixed data scaling issue with `gamma_log` variables when 
 `scale_variables = TRUE`, now matches documented behaviour (#132)
 

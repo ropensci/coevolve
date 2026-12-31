@@ -130,6 +130,9 @@ coev_ancestral_states <- function(object, variables = NULL,
     eta_t,
     dim = c(dim(eta_t)[1], dim(eta_t)[3], dim(eta_t)[4])
   )
+  if (is.null(tree_id) && !is.null(post$tip_state)) {
+    eta_t[, seq_len(n_tips), ] <- post$tip_state
+  }
   # determine which nodes to include
   # node_seq[t, i] gives the phylo node ID at position i
   # eta_t[draw, k, j] is indexed by node ID k (since Stan assigns

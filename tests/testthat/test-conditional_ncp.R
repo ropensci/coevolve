@@ -82,7 +82,7 @@ test_that("Stan code outside the non-centred scope is unchanged", {
   }
 })
 
-test_that("non-centred Stan code adds the Jacobian and realised drift", {
+test_that("non-centred Stan code separates innovations and observed density", {
   sim <- sim_mixed_data()
   code <- coev_make_stancode(
     data = sim$data,
@@ -92,7 +92,9 @@ test_that("non-centred Stan code adds the Jacobian and realised drift", {
     log_lik = TRUE
   )
   expect_match(code, "vector ncp_terminal_drift(", fixed = TRUE)
-  expect_match(code, "target += ncp_log_det(", fixed = TRUE)
+  expect_false(grepl("ncp_log_det(", code, fixed = TRUE))
+  expect_match(code, "target += std_normal_lpdf(tail(x, J - k))", fixed = TRUE)
+  expect_match(code, "multi_normal_cholesky_lpdf(head(x, k)", fixed = TRUE)
   # both model and generated quantities use the realised drift
   expect_match(code, "tdrift = ncp_terminal_drift(tdrift,", fixed = TRUE)
   gq <- sub(".*generated quantities\\{", "", code)
