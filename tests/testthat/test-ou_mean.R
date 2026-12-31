@@ -13,7 +13,6 @@ test_that("tip means follow the exact OU solution for asymmetric A", {
   variables <- list(x = "normal", y = "normal")
   mod <- cmdstanr::cmdstan_model(
     cmdstanr::write_stan_file(coev_make_stancode(d, variables, "id", tree)),
-    compile_model_methods = TRUE,
     force_recompile = TRUE
   )
   stan_data <- coev_make_standata(d, variables, "id", tree)

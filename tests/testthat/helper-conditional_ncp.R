@@ -11,7 +11,6 @@
 compile_with_methods <- function(stan_code, stan_data) {
   mod <- cmdstanr::cmdstan_model(
     cmdstanr::write_stan_file(stan_code),
-    compile_model_methods = TRUE,
     force_recompile = TRUE
   )
   fit <- suppressWarnings(mod$sample(
