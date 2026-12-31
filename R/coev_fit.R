@@ -164,6 +164,25 @@
 #'   JAX gradients via \code{jax.value_and_grad}.
 #' @param backend Deprecated. Use the \code{nuts_sampler} argument instead.
 #' @param dist_mat Deprecated. Use the \code{lon_lat} argument instead.
+#' @param marginalize \code{TRUE} requests experimental exact Gaussian
+#'   marginalization on Stan (CmdStanR 0.9 or later) or JAX (nutpie).
+#'   Requires one tree with positive branches and at least one non-root
+#'   internal node, one complete row per tip, default
+#'   effects and priors, correlated drift and two traits in order
+#'   \code{normal} then \code{normal} or \code{ordered_logistic}.
+#'   Other models, spatial effects, measurement error, prior-only fits,
+#'   pointwise log likelihood, custom initializations, saved warmup and
+#'   custom compilation use the standard path with a warning.
+#'   Ancestors and original innovations are drawn jointly conditional on
+#'   each retained draw. As in the standard fit, tip \code{eta} is the
+#'   terminal branch mean. Raw mixed-model output also contains
+#'   \code{tip_z}, the independent innovations for the ordinal predictors.
+#'   The marginal target changes \code{lp__} and the sampled dimension.
+#'   In both models, extremely short branches can cause loss of precision
+#'   in the transition covariance, leading to initialization failures or
+#'   unreliable sampling. Check divergences and tree depth on such trees.
+#'   Stan requires the installed \code{stan/coev_transition.hpp}
+#'   header via CmdStanR's \code{user_header} argument.
 #' @param ... Additional arguments. For
 #'   \code{nuts_sampler = "stan"}: passed to
 #'   \pkg{cmdstanr::sample()} (and compilation via
@@ -306,7 +325,8 @@ coev_fit <- function(data, variables, id, tree,
                      adapt_delta = 0.95,
                      nuts_sampler = "stan",
                      backend = deprecated(),
-                     dist_mat = deprecated(), ...) {
+                     dist_mat = deprecated(), ...,
+                     marginalize = FALSE) {
   #' @srrstats {BS2.1} Pre-processing routines in this function ensure that all
   #'   input data is dimensionally commensurate
   # check arguments
@@ -317,6 +337,10 @@ coev_fit <- function(data, variables, id, tree,
     dist_mat, backend
   )
   nuts_sampler <- normalize_nuts_sampler(nuts_sampler)
+  if (!is.logical(marginalize) || length(marginalize) != 1L ||
+        is.na(marginalize)) {
+    stop2("Argument 'marginalize' must be TRUE or FALSE.")
+  }
   # generate code/config and data for model
   if (nuts_sampler == "nutpie") {
     model_cfg <- coev_make_model_config( # nolint: object_usage_linter.
@@ -338,8 +362,18 @@ coev_fit <- function(data, variables, id, tree,
                            measurement_error, prior, scale_variables,
                            scale_trees, estimate_correlated_drift,
                            estimate_residual, log_lik, prior_only)
+  reduced <- marginalize &&
+    is.null(prior) && is.null(effects_mat) && is.null(lon_lat) &&
+    is.null(measurement_error) && !prior_only && !log_lik &&
+    !complete_cases && estimate_correlated_drift && estimate_residual &&
+    can_marginalize(sd, variables, list(...), nuts_sampler)
+  if (marginalize && !reduced) {
+    warning("Marginalization unavailable for this configuration. ",
+            "Using the standard model.", call. = FALSE)
+  }
   # fit model using specified sampler
   if (nuts_sampler == "nutpie") {
+    model_cfg$marginalize <- as.integer(reduced)
     sample_args <- list(...)
     num_chains <- if ("chains" %in% names(sample_args))
       as.integer(sample_args$chains) else 4L
@@ -460,11 +494,20 @@ coev_fit <- function(data, variables, id, tree,
     # remove NULL elements
     cmdstanr_args <- cmdstanr_args[!sapply(cmdstanr_args, is.null)]
     #' @srrstats {BS2.15} Errors in model fitting will be reported by cmdstanr
-    compiled_model <- cmdstanr::cmdstan_model(
-      stan_file = cmdstanr::write_stan_file(sc),
-      stanc_options = stanc_options,
-      cpp_options = cpp_options
-    )
+    if (reduced) {
+      header <- system.file("stan", "coev_transition.hpp",
+                            package = "coevolve", mustWork = TRUE)
+      sc <- tree_marginal_code(data, variables, id, header)
+      compiled_model <- cmdstanr::cmdstan_model(
+        stan_file = cmdstanr::write_stan_file(sc), user_header = header
+      )
+    } else {
+      compiled_model <- cmdstanr::cmdstan_model(
+        stan_file = cmdstanr::write_stan_file(sc),
+        stanc_options = stanc_options,
+        cpp_options = cpp_options
+      )
+    }
     model <- do.call(
       compiled_model$sample,
       c(
@@ -513,6 +556,7 @@ coev_fit <- function(data, variables, id, tree,
       nsamples = nsamples,
       has_lp__ = has_lp__
     )
+  if (marginalize) out$marginalized <- reduced
   class(out) <- "coevfit"
   out
 }

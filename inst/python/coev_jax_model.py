@@ -14,6 +14,8 @@ import jax.scipy.linalg
 import numpy as np
 import numpyro.distributions as dist
 
+from coev_marginal import MarginalTree, transitions
+
 LOG_2PI = jnp.log(2.0 * jnp.pi)
 
 
@@ -494,6 +496,10 @@ class CoevJaxModel:
             for t in range(self.N_tree)
         ])
 
+        self._expand_graph = None
+        self.marginal = (MarginalTree(data)
+                         if int(data.get("marginalize", 0)) else None)
+
         # Build parameter layout
         self.param_info = self._build_param_layout()
         self.ndim = sum(int(np.prod(shape)) for _, shape, _ in self.param_info)
@@ -534,6 +540,12 @@ class CoevJaxModel:
 
         # b: J params, unconstrained
         info.append(("b", (J,), "none"))
+
+        if self.marginal:
+            if self.ordered_j:
+                info.append(("tip_z", (self.N_tips,), "none"))
+                info.append(("c2", (self.ordered_ncuts[0],), "ordered"))
+            return info
 
         # eta_anc: (N_tree, J), unconstrained
         info.append(("eta_anc", (self.N_tree, J), "none"))
@@ -591,6 +603,16 @@ class CoevJaxModel:
         vs.append(("b", (J,)))
         vs.append(("eta_anc", (self.N_tree, J)))
         vs.append(("eta", (self.N_tree, self.N_seg, J)))
+        if self.marginal:
+            vs.extend([
+                ("z_drift", (1, self.N_internal, J)),
+                ("terminal_drift", (1, self.N_tips, J)),
+                ("VCV_tips", (1, self.N_seg, J, J)),
+                ("L_VCV_tips", (1, self.N_seg, J, J)),
+                ("Q_inf", (J, J)), ("L_R", (J, J)),
+            ])
+            if self.ordered_j:
+                vs.append(("tip_z", (self.N_tips,)))
         if self.estimate_correlated_drift:
             vs.append(("cor_R", (J, J)))
         for j1, nc in zip(self.ordered_j, self.ordered_ncuts):
@@ -704,6 +726,16 @@ class CoevJaxModel:
         """
         J = self.J
         lp = 0.0
+        if self.marginal:
+            # In 2D, rho=tanh(r) has Jacobian sech(r)^2. Evaluate its
+            # log and the normalized LKJ density without clipping rho.
+            r = params["_L_R_raw"][0]
+            log_l = jnp.log(2.0) - jnp.logaddexp(r, -r)
+            L_R = jnp.array([[1., 0.], [jnp.tanh(r), jnp.exp(log_l)]])
+            eta = self.lkj_eta_drift
+            lp = 2 * eta * log_l - jax.scipy.special.betaln(0.5, eta)
+            D = params["Q_sigma"][:, None] * L_R
+            return D @ D.T, L_R, lp
         if self.estimate_correlated_drift:
             n_corr = J * (J - 1) // 2
             if n_corr > 0:
@@ -914,17 +946,8 @@ class CoevJaxModel:
     # Priors  (cf. Stan 06-model.stan, lines 1-51)
     # ------------------------------------------------------------------
 
-    def _compute_priors(self, params, L_residual):
-        """Evaluate all prior log-densities.
-
-        Mirrors the prior section of Stan 06-model.stan.
-        """
-        J = self.J
-        lp = 0.0
-
-        # b ~ prior_b
-        lp = lp + prior_logp(params["b"], self.prior_specs["b"])
-
+    def _add_tree_priors(self, lp, params):
+        """Add root and innovation priors for the standard model."""
         # for (t in 1:N_tree) {
         #   eta_anc[t] ~ prior_eta_anc;
         #   z_drift[t, i] ~ std_normal();
@@ -963,6 +986,22 @@ class CoevJaxModel:
                     0.0,
                 ).sum()
 
+        return lp
+
+    def _compute_priors(self, params, L_residual):
+        """Evaluate all prior log-densities.
+
+        Mirrors the prior section of Stan 06-model.stan.
+        """
+        J = self.J
+        lp = 0.0
+
+        # b ~ prior_b
+        lp = lp + prior_logp(params["b"], self.prior_specs["b"])
+
+        if not self.marginal:
+            lp = self._add_tree_priors(lp, params)
+
         # A_offdiag ~ prior_A_offdiag;  A_diag ~ prior_A_diag
         lp = lp + prior_logp(params["A_diag"], self.prior_specs["A_diag"])
         if self.n_offdiag > 0:
@@ -979,6 +1018,11 @@ class CoevJaxModel:
                 [params[f"c{j1}"] for j1 in self.ordered_j]
             )
             lp = lp + prior_logp(all_c, self.prior_specs["c"])
+
+        if self.marginal:
+            if self.ordered_j:
+                lp += dist.Normal(0., 1.).log_prob(params["tip_z"]).sum()
+            return lp
 
         # phi ~ normal(inv_overdisp, inv_overdisp)  or manual prior
         for j0 in self.nb_j0:
@@ -1507,6 +1551,19 @@ class CoevJaxModel:
 
         # --- Branch-length caches (05-transformed-parameters) ---
         Q_inf = ksolve(A_mat, Q, J)
+        if self.marginal:
+            table = transitions(A_mat, params["b"], Q_inf, self.unique_lengths)
+            score, tips = self.marginal.filter(table, self.y, params.get("tip_z"))
+            if self.ordered_j:
+                y = self.y[self.marginal.rows, 1].astype(jnp.int32) - 1
+                # Factor the interval probability to avoid subtracting
+                # two CDFs rounded to one for far-left predictors.
+                cuts = jnp.r_[-jnp.inf, params["c2"], jnp.inf]
+                lo, hi = cuts[y], cuts[y + 1]
+                score += (jax.nn.log_sigmoid(hi - tips[:, 1])
+                          + jax.nn.log_sigmoid(tips[:, 1] - lo)
+                          + jnp.log(-jnp.expm1(lo - hi))).sum()
+            return lp + score
         A_delta_cache, L_VCV_cache, b_delta_cache = (
             self._compute_caches(A_mat, Q_inf, params)
         )
@@ -1566,16 +1623,17 @@ class CoevJaxModel:
             vals.append(Q)      # Q
             
             Q_inf = ksolve(A_mat, Q, self.J)
-            A_delta_cache, L_VCV_cache, b_delta_cache = (
-                self._compute_caches(A_mat, Q_inf, params)
-            )
-            
-            eta, tip_L_VCV = self._tree_traversal(
-                params,
-                A_delta_cache,
-                L_VCV_cache,
-                b_delta_cache,
-            )
+            if self.marginal:
+                key, recover_key = jax.random.split(key)
+                table = transitions(A_mat, params["b"], Q_inf, self.unique_lengths)
+                root, eta, drift, terminal, covs, chols = self.marginal.recover(
+                    table, self.y, params.get("tip_z"), recover_key
+                )
+                tip_L_VCV = chols[:, :self.N_tips]
+            else:
+                caches = self._compute_caches(A_mat, Q_inf, params)
+                eta, tip_L_VCV = self._tree_traversal(params, *caches)
+                root = params["eta_anc"]
 
             L_residual = None
             if self.repeated:
@@ -1592,8 +1650,11 @@ class CoevJaxModel:
                 vals.append(params["A_offdiag"])
             vals.append(params["Q_sigma"])
             vals.append(params["b"])
-            vals.append(params["eta_anc"])
-            vals.append(eta)
+            vals.extend([root, eta])
+            if self.marginal:
+                vals.extend([drift, terminal, covs, chols, Q_inf, L_R])
+                if self.ordered_j:
+                    vals.append(params["tip_z"])
 
             if self.estimate_correlated_drift:
                 vals.append(L_R @ L_R.T)  # cor_R
@@ -1617,9 +1678,11 @@ class CoevJaxModel:
 
             # Generated quantities. Unused transformed parameters are
             # eliminated by XLA, so nothing here is computed twice.
-            tdrift, residual_v, dist_v = self._transformed_params(
-                params, tip_L_VCV, L_residual
-            )
+            dist_v = None
+            if not self.marginal:
+                tdrift, residual_v, dist_v = self._transformed_params(
+                    params, tip_L_VCV, L_residual
+                )
             vals.append(
                 self._generate_yrep(
                     params, eta, tip_L_VCV, dist_v, L_residual, key
@@ -1635,6 +1698,11 @@ class CoevJaxModel:
 
             return vals
 
+        # Reuse the compiled recovery graph across chains, never their keys.
+        if self.marginal:
+            if self._expand_graph is None:
+                self._expand_graph = _expand_jax
+            _expand_jax = self._expand_graph
         # Warm up JIT
         _x0 = jnp.zeros(self.ndim)
         _expand_jax(_x0, jax.random.PRNGKey(0))
@@ -1682,8 +1750,9 @@ def build_nutpie_model(data):
     model = CoevJaxModel()
     model.build(data)
 
+    logp_and_grad = jax.jit(jax.value_and_grad(model.log_density))
+
     def make_logp_fn():
-        logp_and_grad = jax.jit(jax.value_and_grad(model.log_density))
         # Warm up JIT (includes tracing + XLA compilation)
         _x0 = jnp.zeros(model.ndim)
         logp_and_grad(_x0)
@@ -1734,9 +1803,8 @@ def start_sampling(compiled_model, **kwargs):
 
     def run():
         try:
-            state["result"] = nutpie.sample(
-                compiled_model, progress_bar=False, **kwargs
-            )
+            kwargs.setdefault("progress_bar", False)
+            state["result"] = nutpie.sample(compiled_model, **kwargs)
         except Exception as e:
             state["error"] = str(e)
         finally:

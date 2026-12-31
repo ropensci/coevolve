@@ -42,6 +42,10 @@ extract_samples.coevfit <- function(object) {
   # extract each base variable (not individual indexed variables)
   # rvars groups indexed variables, so we extract by base name
   base_vars <- names(draws_rvars)
+  if (isTRUE(object$marginalized)) {
+    # Keep the sampler's internal ordinal coordinates out of the public list.
+    base_vars <- setdiff(base_vars, "tip_z")
+  }
   samples_list <- lapply(base_vars, function(var_name) {
     # get the rvar object
     var_rvar <- draws_rvars[[var_name]]

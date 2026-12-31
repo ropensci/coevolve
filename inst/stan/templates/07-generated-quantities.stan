@@ -1,4 +1,7 @@
 generated quantities{
+  {{#recovery}}
+  {{{code}}}
+  {{/recovery}}
 
   {{#log_lik}}
   vector[N_obs*J] log_lik; // log-likelihood

@@ -26,7 +26,8 @@ coev_fit(
   nuts_sampler = "stan",
   backend = deprecated(),
   dist_mat = deprecated(),
-  ...
+  ...,
+  marginalize = FALSE
 )
 }
 \arguments{
@@ -171,6 +172,26 @@ JAX gradients via \code{jax.value_and_grad}.}
 \item{backend}{Deprecated. Use the \code{nuts_sampler} argument instead.}
 
 \item{dist_mat}{Deprecated. Use the \code{lon_lat} argument instead.}
+
+\item{marginalize}{\code{TRUE} requests experimental exact Gaussian
+marginalization on Stan (CmdStanR 0.9 or later) or JAX (nutpie).
+Requires one tree with positive branches and at least one non-root
+internal node, one complete row per tip, default
+effects and priors, correlated drift and two traits in order
+\code{normal} then \code{normal} or \code{ordered_logistic}.
+Other models, spatial effects, measurement error, prior-only fits,
+pointwise log likelihood, custom initializations, saved warmup and
+custom compilation use the standard path with a warning.
+Ancestors and original innovations are drawn jointly conditional on
+each retained draw. As in the standard fit, tip \code{eta} is the
+terminal branch mean. Raw mixed-model output also contains
+\code{tip_z}, the independent innovations for the ordinal predictors.
+The marginal target changes \code{lp__} and the sampled dimension.
+In both models, extremely short branches can cause loss of precision
+in the transition covariance, leading to initialization failures or
+unreliable sampling. Check divergences and tree depth on such trees.
+Stan requires the installed \code{stan/coev_transition.hpp}
+header via CmdStanR's \code{user_header} argument.}
 
 \item{...}{Additional arguments. For
 \code{nuts_sampler = "stan"}: passed to
