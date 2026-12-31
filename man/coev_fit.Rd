@@ -186,6 +186,9 @@ each retained draw. As in the standard fit, tip \code{eta} is the
 terminal branch mean. Raw mixed-model CmdStan output also contains
 \code{tip_z}, the independent innovations for the ordinal predictors.
 The marginal target changes \code{lp__} and the sampled dimension.
+In both models, extremely short branches can cause loss of precision
+in the transition covariance, leading to initialization failures or
+unreliable sampling. Check divergences and tree depth on such trees.
 The generated code requires the installed \code{stan/coev_transition.hpp}
 header via CmdStanR's \code{user_header} argument.}
 

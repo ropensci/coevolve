@@ -18,7 +18,7 @@
     array[N_seg] vector[2] m;
     array[N_seg] matrix[2, 2] P;
     array[N_seg] vector[2] prior_m;
-    array[N_seg] matrix[2, 2] prior_P;
+    array[N_seg] matrix[2, 2] residual;
     array[N_seg] matrix[2, 2] gain;
     {{#recover}}
     array[N_seg] matrix[2, 2] slope;
@@ -40,8 +40,14 @@
         vector[2] a = F * m[p] + tab[u, :, 7];
         S = 0.5 * (S + S');
         prior_m[k] = a;
-        prior_P[k] = S;
         gain[k] = C * inverse_spd(S);
+        // Joseph form for Cov(parent | child). On short edges the
+        // subtractive update P[p] - G S G' can lose all precision.
+        {
+          matrix[2, 2] H = identity_matrix(2) - gain[k] * F;
+          residual[k] = quad_form_sym(P[p], H')
+                        + quad_form_sym(tab[u, :, 3:4], gain[k]');
+        }
         if (k <= N_tips) {
           int r = rowid[k];
           matrix[2, 2] L = chol_2x2(S);
@@ -70,16 +76,21 @@
       } else {
         // Fold the completed subtree into the parent's conditional moments.
         m[p] += gain[k] * (m[k] - prior_m[k]);
-        P[p] += gain[k] * (P[k] - prior_P[k]) * gain[k]';
+        P[p] = residual[k];
+        if (k > N_tips)
+          P[p] += quad_form_sym(P[k], gain[k]');
         {{#recover}}
         if (k > N_tips) {
           // Cov(child, parent | subtree) = P[k] gain[k]'. Given
           // the parent, future siblings cannot change this conditional.
           matrix[2, 2] B = P[k] * gain[k]' * inverse_spd(0.5 * (P[p] + P[p]'));
-          matrix[2, 2] D = P[k] - B * gain[k] * P[k];
+          // The parent is a noisy linear observation of this child.
+          // Use the same Joseph form for the reverse conditional.
+          matrix[2, 2] H = identity_matrix(2) - B * gain[k];
           slope[k] = B;
           intercept[k] = m[k] - B * m[p];
-          noise[k] = 0.5 * (D + D');
+          noise[k] = quad_form_sym(P[k], H')
+                     + quad_form_sym(residual[k], B');
         }
         {{/recover}}
       }

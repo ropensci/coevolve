@@ -133,6 +133,36 @@ check_tree_recovery <- function(fit, mixed) {
   z <- do.call(cbind, z)
   testthat::expect_lt(max(abs(colMeans(z))), 0.07)
   testthat::expect_lt(max(abs(stats::cov(z) - diag(ncol(z)))), 0.10)
+
+  # These transitions still have positive innovation variance. The
+  # residual parent variance can be smaller than one ulp of the prior.
+  init$Q_sigma <- rep(sqrt(0.02), 2)
+  for (tip_first in c(TRUE, FALSE)) {
+    lengths <- if (tip_first) c("1e-15", "8e-16") else c("8e-16", "1e-15")
+    spec <- tree_example(mixed)
+    spec$tree <- ape::read.tree(text = paste0(
+      "(a:", lengths[1], ",(b:0.5,c:1,d:0.4):", lengths[2], ");"
+    ))
+    short <- do.call(coev_make_standata, spec)
+    # The filter visits root children in reverse node_seq order.
+    expected <- if (tip_first) c(5, 6, 1) else c(5, 1, 6)
+    testthat::expect_equal(as.integer(short$node_seq[1, 1:3]), expected)
+    fit$fit <- model$sample(
+      data = short, fixed_param = TRUE, init = list(init), seed = 477L,
+      chains = 1L, iter_warmup = 0L, iter_sampling = 1000L, refresh = 0L,
+      sig_figs = 16L
+    )
+    recovered <- extract_samples(fit)
+    testthat::expect_true(all(is.finite(unlist(recovered))))
+    # Descendant branches are long compared with the internal edge.
+    # The conditional variance of its standardized innovation tends to 1.
+    z <- recovered$z_drift[, 1, 1, 1]
+    testthat::expect_lt(abs(stats::var(z) - 1), 0.2)
+    # Conditioning on a pins the root to within one terminal noise SD.
+    v <- recovered$VCV_tips[1, 1, 1, 1, 1]
+    observed <- stats::var(recovered$eta_anc[, 1, 1])
+    testthat::expect_lt(abs(observed / v - 1), 0.2)
+  }
 }
 
 test_that("marginal fits retain the coevfit schema and joint ancestral law", {
