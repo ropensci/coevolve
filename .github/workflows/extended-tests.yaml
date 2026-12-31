@@ -34,6 +34,7 @@ jobs:
           - test-extended-direction.R
           - test-extended-recovery.R
           - test-extended-scaling.R
+          - test-tree-marginal.R
           - test-extended-prior.R
           - test-logp_stan_jax.R
 
