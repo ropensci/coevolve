@@ -302,10 +302,7 @@ coev_make_stancode <- function(data, variables, id, tree,
   #'   by confirming that the Stan code is syntactically correct
   # check that stan code is syntactically correct
   # if not (likely due to invalid prior string) return error
-  cmdstanr::cmdstan_model(
-    stan_file = cmdstanr::write_stan_file(sc),
-    compile = FALSE
-  )$check_syntax(quiet = TRUE)
+  check_stan_syntax(sc)
   # produce warnings for gaussian processes and/or random effects
   if (!is.null(lon_lat)) {
     message(
@@ -345,6 +342,21 @@ coev_make_stancode <- function(data, variables, id, tree,
   }
   # return stan code
   sc
+}
+
+#' Check Stan syntax without compiling an executable
+#'
+#' @param code A Stan program as a character string.
+#' @returns Invisibly returns TRUE if the program is valid.
+#' @noRd
+check_stan_syntax <- function(code) {
+  stan_file <- cmdstanr::write_stan_file(code)
+  # CmdStanR 1.0 moved syntax checking out of the model constructor.
+  if ("check_syntax_stan_file" %in% getNamespaceExports("cmdstanr")) {
+    check <- getExportedValue("cmdstanr", "check_syntax_stan_file")
+    return(check(stan_file, quiet = TRUE))
+  }
+  cmdstanr::cmdstan_model(stan_file, compile = FALSE)$check_syntax(quiet = TRUE)
 }
 
 #' Internal function for rendering Stan code from whisker template

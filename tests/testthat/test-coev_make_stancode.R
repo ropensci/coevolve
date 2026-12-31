@@ -1077,18 +1077,8 @@ test_that("coev_make_stancode() creates Stan code with correct syntax", {
   # check stan code is syntactically correct
   expect_no_error(sc1)
   expect_no_error(sc2)
-  expect_true(
-    cmdstanr::cmdstan_model(
-      stan_file = cmdstanr::write_stan_file(sc1),
-      compile = FALSE
-    )$check_syntax(quiet = TRUE)
-  )
-  expect_true(
-    cmdstanr::cmdstan_model(
-      stan_file = cmdstanr::write_stan_file(sc2),
-      compile = FALSE
-    )$check_syntax(quiet = TRUE)
-  )
+  expect_true(check_stan_syntax(sc1))
+  expect_true(check_stan_syntax(sc2))
   # expect message when longitude and latitude values included
   expect_message(
     coev_make_stancode(
@@ -1234,12 +1224,7 @@ test_that("coev_make_stancode() works with missing data", {
   # runs without error
   expect_no_error(sc)
   # syntactically correct
-  expect_true(
-    cmdstanr::cmdstan_model(
-      stan_file = cmdstanr::write_stan_file(sc),
-      compile = FALSE
-    )$check_syntax(quiet = TRUE)
-  )
+  expect_true(check_stan_syntax(sc))
 })
 
 test_that("coev_make_stancode() works with repeated observations", {
@@ -1268,12 +1253,7 @@ test_that("coev_make_stancode() works with repeated observations", {
   # runs without error
   expect_no_error(sc1)
   # syntactically correct
-  expect_true(
-    cmdstanr::cmdstan_model(
-      stan_file = cmdstanr::write_stan_file(sc1),
-      compile = FALSE
-    )$check_syntax(quiet = TRUE)
-  )
+  expect_true(check_stan_syntax(sc1))
   # expect message with repeated observations
   expect_message(
     coev_make_stancode(
@@ -1303,12 +1283,7 @@ test_that("coev_make_stancode() works with repeated observations", {
     log_lik = TRUE
   )
   expect_no_error(sc2)
-  expect_true(
-    cmdstanr::cmdstan_model(
-      stan_file = cmdstanr::write_stan_file(sc2),
-      compile = FALSE
-    )$check_syntax(quiet = TRUE)
-  )
+  expect_true(check_stan_syntax(sc2))
 })
 
 test_that("coev_make_stancode() works with tibbles", {
@@ -1363,12 +1338,7 @@ test_that("coev_make_stancode() works with multiPhylo object", {
   # runs without error
   expect_no_error(sc)
   # syntactically correct
-  expect_true(
-    cmdstanr::cmdstan_model(
-      stan_file = cmdstanr::write_stan_file(sc),
-      compile = FALSE
-    )$check_syntax(quiet = TRUE)
-  )
+  expect_true(check_stan_syntax(sc))
 })
 
 test_that("coev_make_stancode() works when constraining Q offdiag to zero", {
@@ -1396,12 +1366,7 @@ test_that("coev_make_stancode() works when constraining Q offdiag to zero", {
   # runs without error
   expect_no_error(sc)
   # syntactically correct
-  expect_true(
-    cmdstanr::cmdstan_model(
-      stan_file = cmdstanr::write_stan_file(sc),
-      compile = FALSE
-    )$check_syntax(quiet = TRUE)
-  )
+  expect_true(check_stan_syntax(sc))
 })
 
 test_that("GP covariance kernels produce syntactically correct Stan code", {
@@ -1459,24 +1424,9 @@ test_that("GP covariance kernels produce syntactically correct Stan code", {
   expect_no_error(sc2)
   expect_no_error(sc3)
   # syntactically correct
-  expect_true(
-    cmdstanr::cmdstan_model(
-      stan_file = cmdstanr::write_stan_file(sc1),
-      compile = FALSE
-    )$check_syntax(quiet = TRUE)
-  )
-  expect_true(
-    cmdstanr::cmdstan_model(
-      stan_file = cmdstanr::write_stan_file(sc2),
-      compile = FALSE
-    )$check_syntax(quiet = TRUE)
-  )
-  expect_true(
-    cmdstanr::cmdstan_model(
-      stan_file = cmdstanr::write_stan_file(sc3),
-      compile = FALSE
-    )$check_syntax(quiet = TRUE)
-  )
+  expect_true(check_stan_syntax(sc1))
+  expect_true(check_stan_syntax(sc2))
+  expect_true(check_stan_syntax(sc3))
 })
 
 test_that("coev_make_stancode() works with gamma_log distribution", {
@@ -1547,12 +1497,7 @@ test_that("coev_make_stancode() works with measurement error", {
     )
   # check stan code is syntactically correct
   expect_no_error(sc)
-  expect_true(
-    cmdstanr::cmdstan_model(
-      stan_file = cmdstanr::write_stan_file(sc),
-      compile = FALSE
-    )$check_syntax(quiet = TRUE)
-  )
+  expect_true(check_stan_syntax(sc))
 })
 
 test_that("coev_make_stancode() works with meas error and rep measures", {
@@ -1585,12 +1530,7 @@ test_that("coev_make_stancode() works with meas error and rep measures", {
     )
   # check stan code is syntactically correct
   expect_no_error(sc)
-  expect_true(
-    cmdstanr::cmdstan_model(
-      stan_file = cmdstanr::write_stan_file(sc),
-      compile = FALSE
-    )$check_syntax(quiet = TRUE)
-  )
+  expect_true(check_stan_syntax(sc))
 })
 
 test_that("coev_make_stancode() works with log_lik", {
@@ -1618,12 +1558,7 @@ test_that("coev_make_stancode() works with log_lik", {
     )
   # check stan code is syntactically correct
   expect_no_error(sc)
-  expect_true(
-    cmdstanr::cmdstan_model(
-      stan_file = cmdstanr::write_stan_file(sc),
-      compile = FALSE
-    )$check_syntax(quiet = TRUE)
-  )
+  expect_true(check_stan_syntax(sc))
 })
 
 test_that("coev_make_stancode() works with approximate GPs", {
@@ -1663,12 +1598,7 @@ test_that("coev_make_stancode() works with approximate GPs", {
   )
   # check stan code is syntactically correct
   expect_no_error(sc)
-  expect_true(
-    cmdstanr::cmdstan_model(
-      stan_file = cmdstanr::write_stan_file(sc),
-      compile = FALSE
-    )$check_syntax(quiet = TRUE)
-  )
+  expect_true(check_stan_syntax(sc))
   # function for testing matches
   test_stan_code_match <- function(dist_cov = "exp_quad", match) {
     expect_match(

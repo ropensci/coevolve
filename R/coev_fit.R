@@ -462,7 +462,6 @@ coev_fit <- function(data, variables, id, tree,
     #' @srrstats {BS2.15} Errors in model fitting will be reported by cmdstanr
     compiled_model <- cmdstanr::cmdstan_model(
       stan_file = cmdstanr::write_stan_file(sc),
-      compile = TRUE,
       stanc_options = stanc_options,
       cpp_options = cpp_options
     )
