@@ -94,22 +94,13 @@ def mvn_chol_logp(value, chol):
     return -0.5 * (J * LOG_2PI + quad) - logdet
 
 
-def ncp_terminal_drift(x, cov, perm, inv_perm, obs_mask, identity=None,
-                       chol_default=None):
-    """Conditionally non-centred terminal drift (batched over observations).
+def partition_terminal_drift(x, cov, perm, inv_perm, obs_mask, identity=None,
+                             chol_default=None, conditional_ncp=True):
+    """Return realised drift, observed Gaussian logp and latent logp per row.
 
-    Mirrors ncp_terminal_drift() in Stan 01-functions.stan. After permuting
-    by `perm`, the leading `obs_mask` entries of x are observed Gaussian
-    residuals and the remaining entries are standard normal innovations.
-    With L the Cholesky factor of the permuted covariance, the leading
-    entries of r = L^{-1} x_perm depend only on the observed block, so
-    replacing the remaining entries of r with the innovations and
-    multiplying by L gives the latent drift conditional on the observed
-    residuals.
-
-    Returns the realised drift in the original order, the permuted Cholesky
-    factor, and the log absolute determinant of the Jacobian with respect
-    to the innovations.
+    Observed residuals come first. Their whitened coordinates depend only
+    on the leading Cholesky block. Each tree's remaining coordinates need
+    their own density outside the mixture, even for a fully missing row.
     """
     cov_perm = jnp.take_along_axis(
         jnp.take_along_axis(cov, perm[:, :, None], axis=1),
@@ -123,11 +114,19 @@ def ncp_terminal_drift(x, cov, perm, inv_perm, obs_mask, identity=None,
     r = jax.lax.linalg.triangular_solve(
         L, x_perm[..., None], left_side=True, lower=True
     )[..., 0]
-    r = jnp.where(obs_mask, r, x_perm)
-    x_perm_new = jnp.where(obs_mask, x_perm, jnp.einsum("ijk,ik->ij", L, r))
     log_diag = jnp.log(jnp.diagonal(L, axis1=-2, axis2=-1))
-    log_det = jnp.sum(jnp.where(obs_mask, 0.0, log_diag), axis=-1)
-    return jnp.take_along_axis(x_perm_new, inv_perm, axis=1), L, log_det
+    if conditional_ncp:
+        # Conditional drift = L21 @ whitened_obs + L22 @ z. The latent
+        # determinant cancels the change of variables from z.
+        r = jnp.where(obs_mask, r, x_perm)
+        realised = jnp.where(obs_mask, x_perm, jnp.einsum("ijk,ik->ij", L, r))
+        x = jnp.take_along_axis(realised, inv_perm, axis=1)
+        log_diag = jnp.where(obs_mask, log_diag, 0.0)
+    # In centred coordinates the trailing terms give p(latent | observed).
+    terms = -0.5 * (LOG_2PI + r**2) - log_diag
+    observed = jnp.sum(jnp.where(obs_mask, terms, 0.0), axis=-1)
+    latent = jnp.sum(jnp.where(obs_mask, 0.0, terms), axis=-1)
+    return x, observed, latent
 
 
 # --------------------------------------------------------------------------
@@ -387,7 +386,10 @@ class CoevJaxModel:
         # observed Gaussian variables first, then latent drift
         # (cf. Stan 03-transformed-data.stan)
         self.conditional_ncp = bool(int(data.get("conditional_ncp", 0)))
-        if self.conditional_ncp:
+        self.partition_tdrift = bool(
+            data.get("partition_tdrift", self.conditional_ncp)
+        )
+        if self.partition_tdrift:
             miss_np = np.asarray(data["miss"], dtype=np.int32).reshape(
                 -1, self.J
             )
@@ -915,7 +917,7 @@ class CoevJaxModel:
         else:
             # Stan set_tdrift block: for observed normal vars,
             #   terminal_drift[t][tip_id[i],j] ~ std_normal()
-            # For non-normal vars: no separate prior (enters via MVN)
+            # Latent coordinates are scored in _likelihood.
             tid = self.tip_id
             for j0 in self.normal_j0:
                 observed = self.miss[:, j0] == 0
@@ -1024,7 +1026,7 @@ class CoevJaxModel:
           for (i in 1:N_obs) {
             vector[N_tree] lp = rep_vector(0.0, N_tree);
             for (t in 1:N_tree) { ... }
-            target += log_sum_exp(lp);
+            target += log_sum_exp(lp) - log(N_tree);
           }
         """
         J = self.J
@@ -1047,7 +1049,7 @@ class CoevJaxModel:
 
             tdrift_vec = None
             residuals = None
-            ncp_log_det = jnp.zeros(self.N_obs)
+            latent_lp = jnp.zeros(self.N_obs)
 
             if has_normal and not self.repeated:
                 L_cov_obs = tip_L_VCV_t[tid]
@@ -1077,20 +1079,14 @@ class CoevJaxModel:
                             missing_fill,
                         )
                     )
-                if self.conditional_ncp:
-                    # Stan 06-model.stan: latent drift is non-centred
-                    # conditional on observed residuals; the log Jacobian
-                    # is added outside the mixture over trees
+                if self.partition_tdrift:
                     me = self.has_measurement_error
-                    tdrift_vec, L_perm, ncp_log_det = ncp_terminal_drift(
+                    tdrift_vec, obs_lp, latent_lp = partition_terminal_drift(
                         tdrift_vec, VCV_obs, self.ncp_perm,
                         self.ncp_inv_perm, self.ncp_obs_mask,
                         identity=None if me else self.ncp_identity,
                         chol_default=None if me else L_cov_obs,
-                    )
-                    obs_lp = obs_lp + mvn_chol_logp(
-                        jnp.take_along_axis(tdrift_vec, self.ncp_perm, axis=1),
-                        L_perm,
+                        conditional_ncp=self.conditional_ncp,
                     )
                 else:
                     obs_lp = obs_lp + mvn_chol_logp(tdrift_vec, L_cov_obs)
@@ -1177,7 +1173,7 @@ class CoevJaxModel:
 
                 obs_lp = obs_lp + jnp.where(self.miss[:, j0] == 0, ll, 0.0)
 
-            return obs_lp, ncp_log_det
+            return obs_lp, latent_lp
 
         # Prepare inputs with leading N_tree axis for vmap.
         # tdrift and terminal_drift may be None/absent for some configs —
@@ -1194,13 +1190,14 @@ class CoevJaxModel:
         )
 
         # vmap over the leading N_tree axis of each input.
-        all_tree_lps, all_tree_ncp_log_dets = jax.vmap(
+        all_tree_lps, latent_lps = jax.vmap(
             _one_tree, in_axes=(0, 0, 0, 0)
         )(eta, tip_L_VCV, tdrift_batched, terminal_drift_batched)
 
         return (
-            jnp.sum(jax.scipy.special.logsumexp(all_tree_lps, axis=0))
-            + jnp.sum(all_tree_ncp_log_dets)
+            jnp.sum(jax.scipy.special.logsumexp(all_tree_lps, axis=0)
+                    - jnp.log(self.N_tree))
+            + jnp.sum(latent_lps)
         )
 
     # ------------------------------------------------------------------
@@ -1268,7 +1265,7 @@ class CoevJaxModel:
                         cov_tip = cov_tip + (
                             self.se[:, :, None] * jnp.eye(J)[None, :, :]
                         )
-                    vec, _, _ = ncp_terminal_drift(
+                    vec, _, _ = partition_terminal_drift(
                         vec, cov_tip, self.ncp_perm, self.ncp_inv_perm,
                         self.ncp_obs_mask,
                         identity=None if me else self.ncp_identity,
@@ -1354,7 +1351,8 @@ class CoevJaxModel:
             eta, tip_L_VCV, tdrift_batched, params["terminal_drift"]
         )
         # Combine trees, then flatten column-major like Stan's to_vector().
-        return jax.scipy.special.logsumexp(all_tree_lps, axis=0).T.reshape(-1)
+        cell_lp = jax.scipy.special.logsumexp(all_tree_lps, axis=0)
+        return (cell_lp - jnp.log(self.N_tree)).T.reshape(-1)
 
     # ------------------------------------------------------------------
     # Posterior predictions  (cf. Stan 07-generated-quantities.stan)

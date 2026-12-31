@@ -166,14 +166,6 @@ functions {
     out[perm] = x_perm;
     return out;
   }
-
-  // log absolute determinant of the Jacobian of ncp_terminal_drift() with
-  // respect to the innovations
-  real ncp_log_det(matrix L, int n_obs) {
-    int J = rows(L);
-    if (n_obs == J) return 0;
-    return sum(log(diagonal(L)[(n_obs + 1):J]));
-  }
   {{/conditional_ncp}}
 
 }

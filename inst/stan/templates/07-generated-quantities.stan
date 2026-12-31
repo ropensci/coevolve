@@ -109,7 +109,7 @@ generated quantities{
         {{/posterior_preds_and_log_liks}}
       }
       {{#log_lik}}
-      for (j in 1:J) log_lik_temp[i,j] += log_sum_exp(lp[,i,j]);
+      for (j in 1:J) log_lik_temp[i,j] = log_sum_exp(lp[,i,j]) - log(N_tree);
       {{/log_lik}}
     }
     {{#log_lik}}

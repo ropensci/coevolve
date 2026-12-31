@@ -2,6 +2,13 @@
 
 ### Bug Fixes
 
+* Fixed the density of latent terminal innovations when fitting multiple trees
+  with one observation per taxon and mixed responses or missing Gaussian
+  values. Both Stan and JAX now give each tree's innovations their own
+  standard normal density. Tree likelihoods are averaged per observation,
+  and pointwise log likelihoods use the same equal weights. Missing cells
+  contribute zero to the pointwise output. Refit affected models.
+
 * Fixed data scaling issue with `gamma_log` variables when 
 `scale_variables = TRUE`, now matches documented behaviour (#132)
 

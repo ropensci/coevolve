@@ -269,6 +269,8 @@ coev_make_stancode <- function(data, variables, id, tree,
   conditional_ncp <- use_conditional_ncp( # nolint: object_usage_linter.
     data, variables, distributions, id
   )
+  partition_tdrift <- !anyDuplicated(data[, id]) &&
+    has_latent_terminal_drift(data, variables, distributions)
   # put stan code together
   sc <- paste0(
     "// Generated with coevolve ",
@@ -278,7 +280,7 @@ coev_make_stancode <- function(data, variables, id, tree,
     "\n\n",
     write_data_block(measurement_error, lon_lat, dist_k),
     "\n\n",
-    write_transformed_data_block(distributions, priors, conditional_ncp),
+    write_transformed_data_block(distributions, priors, partition_tdrift),
     "\n\n",
     write_parameters_block(data, variables, distributions, id, lon_lat, dist_k,
                            estimate_correlated_drift, estimate_residual),
@@ -289,7 +291,8 @@ coev_make_stancode <- function(data, variables, id, tree,
     "\n\n",
     write_model_block(data, distributions, id, lon_lat, priors,
                       measurement_error, estimate_correlated_drift,
-                      estimate_residual, prior_only, conditional_ncp),
+                      estimate_residual, prior_only, conditional_ncp,
+                      partition_tdrift),
     "\n\n",
     write_gen_quantities_block(data, distributions, id, lon_lat,
                                measurement_error, estimate_correlated_drift,
@@ -438,7 +441,7 @@ write_data_block <- function(measurement_error, lon_lat, dist_k) {
 #'
 #' @noRd
 write_transformed_data_block <- function(distributions, priors,
-                                         conditional_ncp = FALSE) {
+                                         partition_tdrift = FALSE) {
   # sequence of variables for template
   variable_seq <- lapply(seq_along(distributions), function(j) list(j = j))
   # negative binomial variables for template
@@ -456,7 +459,7 @@ write_transformed_data_block <- function(distributions, priors,
     data = list(
       variable_seq = variable_seq,
       neg_binomial_seq = neg_binomial_seq,
-      conditional_ncp = if (conditional_ncp) {
+      partition_tdrift = if (partition_tdrift) {
         list(
           is_normal_flags = paste(
             as.integer(distributions == "normal"), collapse = ", "
@@ -605,7 +608,8 @@ write_transformed_pars_block <- function(data, distributions, id, lon_lat,
 write_model_block <- function(data, distributions, id, lon_lat, priors,
                               measurement_error, estimate_correlated_drift,
                               estimate_residual, prior_only = FALSE,
-                              conditional_ncp = FALSE) {
+                              conditional_ncp = FALSE,
+                              partition_tdrift = conditional_ncp) {
   # check for repeated
   repeated <- any(duplicated(data[, id])) && estimate_residual
   # add priors for terminal_drift when:
@@ -722,9 +726,11 @@ write_model_block <- function(data, distributions, id, lon_lat, priors,
       "cholesky_decompose(add_diag(VCV_tips[t, tip_id[i]], se[i,]))",
       "L_VCV_tips[t, tip_id[i]]"
     )
-    set_tdrift$centred <- !conditional_ncp
-    set_tdrift$conditional_ncp <- if (conditional_ncp) {
-      list(cov_matrix_perm = ncp_cov_matrix_perm(measurement_error))
+    set_tdrift$partition_tdrift <- if (partition_tdrift) {
+      list(
+        cov_matrix_perm = ncp_cov_matrix_perm(measurement_error),
+        conditional_ncp = conditional_ncp
+      )
     } else {
       FALSE
     }

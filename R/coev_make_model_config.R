@@ -43,12 +43,8 @@ coev_make_model_config <- function(data, variables, id, tree,
   repeated <- any(duplicated(data[, id])) && estimate_residual
   tdrift <- repeated || !("normal" %in% distributions)
   residual_v <- repeated && !("normal" %in% distributions)
-  normal_vars <- variables[distributions == "normal"]
-  has_non_normal <- any(distributions != "normal")
-  needs_terminal_drift <-
-    tdrift ||
-    (length(normal_vars) > 0 &&
-     (has_non_normal || any(is.na(data[, normal_vars, drop = FALSE]))))
+  latent <- has_latent_terminal_drift(data, variables, distributions)
+  needs_terminal_drift <- tdrift || latent
   conditional_ncp <- use_conditional_ncp( # nolint: object_usage_linter.
     data, variables, distributions, id
   )
@@ -95,6 +91,7 @@ coev_make_model_config <- function(data, variables, id, tree,
     repeated                = as.integer(repeated),
     needs_terminal_drift    = as.integer(needs_terminal_drift),
     conditional_ncp         = as.integer(conditional_ncp),
+    partition_tdrift        = as.integer(latent && !anyDuplicated(data[, id])),
     residual_v              = as.integer(residual_v),
     estimate_correlated_drift = as.integer(estimate_correlated_drift),
     n_offdiag               = as.integer(n_offdiag),

@@ -93,25 +93,39 @@ model{
         {{#is_not_normal}}
         tdrift[{{j}}] = terminal_drift[t][tip_id[i],{{j}}];
         {{/is_not_normal}}
-        {{#centred}}
+        {{^partition_tdrift}}
         lp[t] = multi_normal_cholesky_lpdf(tdrift | rep_vector(0.0, J), {{cov_matrix}});
-        {{/centred}}
-        {{#conditional_ncp}}
+        {{/partition_tdrift}}
+        {{#partition_tdrift}}
         {
-          // latent drift is non-centred conditional on observed residuals
+          // Each tree owns its latent coordinates, even when another tree
+          // explains this row. Only the observed marginal goes in the mixture.
+          int k = n_tdrift_obs[i];
           matrix[J,J] L_perm = {{cov_matrix_perm}};
-          tdrift = ncp_terminal_drift(tdrift, L_perm, tdrift_perm[i], n_tdrift_obs[i]);
-          lp[t] = multi_normal_cholesky_lpdf(tdrift[tdrift_perm[i]] | rep_vector(0.0, J), L_perm);
-          // change of variables from innovations to latent drift
-          target += ncp_log_det(L_perm, n_tdrift_obs[i]);
+          vector[J] x = tdrift[tdrift_perm[i]];
+          if (k > 0) {
+            lp[t] = multi_normal_cholesky_lpdf(head(x, k) | rep_vector(0.0, k),
+                                               L_perm[1:k, 1:k]);
+          }
+          if (k < J) {
+            {{#conditional_ncp}}
+            // The conditional Cholesky determinant cancels its Jacobian.
+            target += std_normal_lpdf(tail(x, J - k));
+            tdrift = ncp_terminal_drift(tdrift, L_perm, tdrift_perm[i], k);
+            {{/conditional_ncp}}
+            {{^conditional_ncp}}
+            // Centred coordinates have density p(latent | observed).
+            target += multi_normal_cholesky_lpdf(x | rep_vector(0.0, J), L_perm) - lp[t];
+            {{/conditional_ncp}}
+          }
         }
-        {{/conditional_ncp}}
+        {{/partition_tdrift}}
         {{/set_tdrift}}
         {{#likelihoods}}
         if (miss[i,{{j}}] == 0) lp[t] += {{likelihood}};
         {{/likelihoods}}
       }
-      target += log_sum_exp(lp);
+      target += log_sum_exp(lp) - log(N_tree);
     }
   }
 

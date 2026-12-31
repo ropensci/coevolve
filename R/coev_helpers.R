@@ -803,9 +803,14 @@ choose_l <- function(x, c) {
 #'
 #' @noRd
 use_conditional_ncp <- function(data, variables, distributions, id) {
+  !any(duplicated(data[, id])) &&
+    has_latent_terminal_drift(data, variables, distributions)
+}
+
+# A centred reference needs the same observed/latent split as the NCP.
+has_latent_terminal_drift <- function(data, variables, distributions) {
   normal_vars <- variables[distributions == "normal"]
   length(normal_vars) > 0 &&
-    !any(duplicated(data[, id])) &&
     (any(distributions != "normal") ||
        anyNA(data[, normal_vars, drop = FALSE]))
 }
