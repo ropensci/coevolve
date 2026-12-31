@@ -165,8 +165,9 @@
 #' @param backend Deprecated. Use the \code{nuts_sampler} argument instead.
 #' @param dist_mat Deprecated. Use the \code{lon_lat} argument instead.
 #' @param marginalize \code{TRUE} requests experimental exact Gaussian
-#'   marginalization with a Stan Math transition callback. Supported for
-#'   CmdStanR 0.9 or later, one tree, one complete row per tip, default
+#'   marginalization on Stan (CmdStanR 0.9 or later) or JAX (nutpie).
+#'   Requires one tree with positive branches and at least one non-root
+#'   internal node, one complete row per tip, default
 #'   effects and priors, correlated drift and two traits in order
 #'   \code{normal} then \code{normal} or \code{ordered_logistic}.
 #'   Other models, spatial effects, measurement error, prior-only fits,
@@ -174,13 +175,13 @@
 #'   custom compilation use the standard path with a warning.
 #'   Ancestors and original innovations are drawn jointly conditional on
 #'   each retained draw. As in the standard fit, tip \code{eta} is the
-#'   terminal branch mean. Raw mixed-model CmdStan output also contains
+#'   terminal branch mean. Raw mixed-model output also contains
 #'   \code{tip_z}, the independent innovations for the ordinal predictors.
 #'   The marginal target changes \code{lp__} and the sampled dimension.
 #'   In both models, extremely short branches can cause loss of precision
 #'   in the transition covariance, leading to initialization failures or
 #'   unreliable sampling. Check divergences and tree depth on such trees.
-#'   The generated code requires the installed \code{stan/coev_transition.hpp}
+#'   Stan requires the installed \code{stan/coev_transition.hpp}
 #'   header via CmdStanR's \code{user_header} argument.
 #' @param ... Additional arguments. For
 #'   \code{nuts_sampler = "stan"}: passed to
@@ -361,17 +362,18 @@ coev_fit <- function(data, variables, id, tree,
                            measurement_error, prior, scale_variables,
                            scale_trees, estimate_correlated_drift,
                            estimate_residual, log_lik, prior_only)
-  reduced <- marginalize && nuts_sampler == "stan" &&
+  reduced <- marginalize &&
     is.null(prior) && is.null(effects_mat) && is.null(lon_lat) &&
     is.null(measurement_error) && !prior_only && !log_lik &&
     !complete_cases && estimate_correlated_drift && estimate_residual &&
-    can_marginalize(sd, variables, list(...))
+    can_marginalize(sd, variables, list(...), nuts_sampler)
   if (marginalize && !reduced) {
     warning("Marginalization unavailable for this configuration. ",
             "Using the standard model.", call. = FALSE)
   }
   # fit model using specified sampler
   if (nuts_sampler == "nutpie") {
+    model_cfg$marginalize <- as.integer(reduced)
     sample_args <- list(...)
     num_chains <- if ("chains" %in% names(sample_args))
       as.integer(sample_args$chains) else 4L

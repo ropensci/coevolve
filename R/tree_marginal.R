@@ -33,11 +33,12 @@ tree_marginal_code <- function(data, variables, id, header) {
 
 #' Restrict the reduced target to configurations with joint recovery.
 #' @noRd
-can_marginalize <- function(sd, variables, args) {
+can_marginalize <- function(sd, variables, args, sampler = "stan") {
   families <- as.character(variables)
   incompatible <- c(
     "init", "inv_metric", "metric_file", "fixed_param", "extra_stanc_args",
-    "extra_compile_args", "compile_mode", "save_warmup"
+    "extra_compile_args", "compile_mode", "save_warmup",
+    "init_mean", "init_std"
   )
   isTRUE(
     sd$N_tree == 1L && sd$J == 2L &&
@@ -47,6 +48,6 @@ can_marginalize <- function(sd, variables, args) {
       sd$N_seg > sd$N_tips + 1L && sd$num_effects == 4L &&
       all(sd$miss == 0) && all(sd$length_index[1, -1] > 0L) &&
       !any(names(args) %in% incompatible) &&
-      utils::packageVersion("cmdstanr") >= "0.9.0"
+      (sampler == "nutpie" || utils::packageVersion("cmdstanr") >= "0.9.0")
   )
 }

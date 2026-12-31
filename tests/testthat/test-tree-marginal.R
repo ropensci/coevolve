@@ -190,3 +190,127 @@ test_that("marginal fits retain the coevfit schema and joint ancestral law", {
     check_tree_recovery(fit, mixed)
   }
 })
+
+test_that("nutpie uses the same marginalization eligibility gate", {
+  a <- tree_example(TRUE)
+  d <- do.call(coev_make_standata, a)
+  can_marginalize <- get("can_marginalize", asNamespace("coevolve"))
+  eligible <- function(x, args = list()) {
+    can_marginalize(x, a$variables, args, "nutpie")
+  }
+  expect_true(eligible(d))
+  expect_false(eligible(d, list(init_mean = 0)))
+  expect_false(eligible(d, list(save_warmup = TRUE)))
+  expect_false(eligible(utils::modifyList(d, list(N_tree = 2L))))
+  star <- utils::modifyList(d, list(N_seg = d$N_tips + 1L))
+  expect_false(eligible(star))
+  expect_false(eligible(within(d, miss[1, 1] <- 1L)))
+})
+
+test_that("JAX marginal densities agree with a dense Gaussian oracle", {
+  ns <- asNamespace("coevolve")
+  if (!identical(Sys.getenv("COEVOLVE_EXTENDED_TESTS"), "true")) {
+    skip_on_cran()
+    skip_if_not(ns$check_jax_available())
+  }
+  jax <- reticulate::import("jax", convert = FALSE)
+  jax$config$update("jax_enable_x64", TRUE)
+  np <- reticulate::import("numpy", convert = FALSE)
+  for (mixed in c(FALSE, TRUE)) {
+    a <- tree_example(mixed)
+    d <- do.call(coev_make_standata, a)
+    cfg <- do.call(ns$coev_make_model_config, a)
+    cfg$marginalize <- 1L
+    inputs <- ns$embed_model_config(
+      ns$standata_to_jax(d, as.character(a$variables)), cfg
+    )
+    m <- ns$load_jax_model_module(convert = FALSE)$CoevJaxModel()
+    m$build(ns$convert_r_to_python_data_jax(inputs))
+    lp <- jax$jit(m$log_density)
+    score <- function(x) reticulate::py_to_r(lp(np$array(x))$item())
+    # A = -I, Q = I. The two traits decouple and the zero ordinal
+    # innovations fix every predictor to zero. Include prior constants.
+    basis <- diag(d$N_seg)
+    for (i in 2:d$N_seg) {
+      k <- d$node_seq[1, i]
+      f <- exp(-d$ts[1, i])
+      basis[k, ] <- f * basis[d$parent[1, i], ]
+      basis[k, k] <- sqrt((1 - f^2) / 2)
+    }
+    upper <- chol(tcrossprod(basis[d$tip_id, ]))
+    gaussian <- function(y) {
+      sum(stats::dnorm(forwardsolve(t(upper), y), log = TRUE)) -
+        sum(log(diag(upper)))
+    }
+    expected <- gaussian(d$y[, 1]) - lbeta(0.5, 4) +
+      sum(stats::dnorm(rep(0:1, each = 4), log = TRUE))
+    if (mixed) {
+      probs <- diff(c(0, stats::plogis(0:2), 1))
+      expected <- expected + sum(log(probs[d$y[, 2]])) +
+        4 * stats::dnorm(0, log = TRUE) +
+        sum(stats::dnorm(0:2, sd = 2, log = TRUE))
+    } else {
+      expected <- expected + gaussian(d$y[, 2])
+    }
+    x <- numeric(if (mixed) 16L else 9L)
+    expect_equal(score(x), expected, tolerance = 1e-9)
+    # At this point the traits are independent. Check that recovering
+    # the innovations reconstructs a single consistent set of nodes.
+    expand <- m$make_expand_fn(91L)
+    r <- reticulate::py_to_r(expand(np$array(x)))
+    again <- m$make_expand_fn(91L)
+    other <- m$make_expand_fn(91L, chain = 1L)
+    root <- function(f) reticulate::py_to_r(f(np$array(x)))$eta_anc
+    expect_equal(root(again), r$eta_anc)
+    expect_false(identical(root(expand), r$eta_anc))
+    expect_false(identical(root(other), r$eta_anc))
+    j <- 0L
+    for (i in 2:d$N_seg) {
+      k <- d$node_seq[1, i]
+      mu <- exp(-d$ts[1, i]) * r$eta[1, d$parent[1, i], ]
+      if (k > d$N_tips) {
+        j <- j + 1L
+        mu <- mu + basis[k, k] * r$z_drift[1, j, ]
+      } else if (mixed) {
+        latent <- mu[2] + basis[k, k] * r$terminal_drift[1, k, 2]
+        expect_equal(latent, 0, tolerance = 1e-10)
+      }
+      expect_equal(r$eta[1, k, ], mu, tolerance = 1e-10)
+    }
+    x <- seq(-0.2, 0.2, length.out = length(x))
+    g <- jax$jit(jax$grad(m$log_density))
+    grad <- as.numeric(reticulate::py_to_r(np$array(g(np$array(x)))))
+    h <- 1e-5 * cos(seq_along(x))
+    expect_equal(sum(grad * h), (score(x + h) - score(x - h)) / 2,
+                 tolerance = 1e-7)
+  }
+})
+
+test_that("nutpie returns coherent marginal fits and warns on fallback", {
+  skip_if_not(identical(Sys.getenv("COEVOLVE_EXTENDED_TESTS"), "true"))
+  args <- list(nuts_sampler = "nutpie", marginalize = TRUE, chains = 1L,
+               seed = 712L, iter_warmup = 80L, iter_sampling = 20L,
+               progress_bar = FALSE)
+  for (mixed in c(FALSE, TRUE)) {
+    a <- tree_example(mixed)
+    fit <- do.call(coev_fit, c(a, args))
+    expect_true(fit$marginalized)
+    p <- extract_samples(fit)
+    expect_false("tip_z" %in% names(p))
+    expect_equal(dim(p$z_drift), c(20, 1, 2, 2))
+    expect_equal(dim(p$terminal_drift), c(20, 1, 4, 2))
+    expect_equal(dim(p$VCV_tips), c(20, 1, 7, 2, 2))
+    expect_true(all(is.finite(unlist(p))))
+    if (mixed) expect_true(all(p$yrep[, , , 2] %in% 1:4))
+    nodes <- coev_ancestral_states(fit, nodes = "all", summary = FALSE)
+    expect_equal(unname(nodes$draws), unname(p$eta[, 1, , ]))
+    expect_equal(unname(p$eta[, 1, 5, ]), unname(p$eta_anc[, 1, ]))
+    series <- coev_pred_series(fit, ntimes = 3L)
+    expect_equal(unname(series[, 1, ]), unname(p$eta_anc[, 1, ]))
+  }
+  a$tree <- c(a$tree, a$tree)
+  expect_warning(fit <- do.call(coev_fit, c(a, args)),
+                 "Marginalization unavailable")
+  expect_false(fit$marginalized)
+  expect_equal(dim(extract_samples(fit)$eta), c(20, 2, 7, 2))
+})
