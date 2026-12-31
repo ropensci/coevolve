@@ -85,8 +85,8 @@ check_tree_recovery <- function(fit, mixed) {
     diag_fit <- model$diagnose(data = d, init = list(point), seed = 18L)
     gradients <- diag_fit$gradients()
     expected_n <- if (mixed) 16L else 9L
-    expect_equal(nrow(gradients), expected_n)
-    expect_lt(max(abs(gradients$error)), 1e-5)
+    testthat::expect_equal(nrow(gradients), expected_n)
+    testthat::expect_lt(max(abs(gradients$error)), 1e-5)
   }
   fit$fit <- model$sample(
     data = d, fixed_param = TRUE, init = list(init), seed = 197L,
@@ -106,13 +106,15 @@ check_tree_recovery <- function(fit, mixed) {
     mu <- f * p$eta[, 1, parent, ]
     if (k > n) {
       counter <- counter + 1L
-      expect_equal(p$eta[, 1, k, ], mu + sigma * p$z_drift[, 1, counter, ],
-                   tolerance = 1e-10)
+      testthat::expect_equal(
+        p$eta[, 1, k, ], mu + sigma * p$z_drift[, 1, counter, ],
+        tolerance = 1e-10
+      )
     } else {
-      expect_equal(p$eta[, 1, k, ], mu, tolerance = 1e-10)
+      testthat::expect_equal(p$eta[, 1, k, ], mu, tolerance = 1e-10)
       if (mixed) {
         predictor <- mu[, 2] + sigma * p$terminal_drift[, 1, k, 2]
-        expect_lt(max(abs(predictor)), 1e-10)
+        testthat::expect_lt(max(abs(predictor)), 1e-10)
       }
     }
   }
@@ -129,8 +131,8 @@ check_tree_recovery <- function(fit, mixed) {
     sweep(p$eta[, 1, internal, j], 2, as.vector(m)) %*% solve(chol(expected))
   })
   z <- do.call(cbind, z)
-  expect_lt(max(abs(colMeans(z))), 0.07)
-  expect_lt(max(abs(stats::cov(z) - diag(ncol(z)))), 0.10)
+  testthat::expect_lt(max(abs(colMeans(z))), 0.07)
+  testthat::expect_lt(max(abs(stats::cov(z) - diag(ncol(z)))), 0.10)
 }
 
 test_that("marginal fits retain the coevfit schema and joint ancestral law", {
