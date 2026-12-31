@@ -874,7 +874,8 @@ write_gen_quantities_block <- function(data, distributions, id, lon_lat,
                                        measurement_error,
                                        estimate_correlated_drift,
                                        estimate_residual, log_lik,
-                                       conditional_ncp = FALSE) {
+                                       conditional_ncp = FALSE,
+                                       recovery = NULL) {
   # check if repeated
   repeated <- any(duplicated(data[, id])) && estimate_residual
   # terminal drift cov matrix
@@ -1041,6 +1042,7 @@ write_gen_quantities_block <- function(data, distributions, id, lon_lat,
   render_stan_template(
     filepath = "stan/templates/07-generated-quantities.stan",
     data = list(
+      recovery = recovery,
       log_lik = log_lik,
       estimate_correlated_drift = estimate_correlated_drift,
       repeated = repeated,

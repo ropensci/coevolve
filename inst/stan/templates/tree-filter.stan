@@ -1,3 +1,11 @@
+  {{#recover}}
+  array[N_tree] vector[J] eta_anc;
+  array[N_tree, N_int] vector[J] z_drift;
+  array[N_tree] matrix[N_tips, J] terminal_drift;
+  array[N_tree, N_seg] vector[J] eta;
+  array[N_tree, N_seg] matrix[J, J] VCV_tips;
+  array[N_tree, N_seg] matrix[J, J] L_VCV_tips;
+  {{/recover}}
   {
     real mu = 0.5 * (A[1, 1] + A[2, 2]);
     real hd = 0.5 * (A[1, 1] - A[2, 2]);
@@ -12,6 +20,11 @@
     array[N_seg] vector[2] prior_m;
     array[N_seg] matrix[2, 2] prior_P;
     array[N_seg] matrix[2, 2] gain;
+    {{#recover}}
+    array[N_seg] matrix[2, 2] slope;
+    array[N_seg] vector[2] intercept;
+    array[N_seg] matrix[2, 2] noise;
+    {{/recover}}
     // Moments given all earlier visited tip values, starting at the root.
     m[root] = rep_vector(0, 2);
     P[root] = diag_matrix(rep_vector(1.0, 2));
@@ -58,6 +71,50 @@
         // Fold the completed subtree into the parent's conditional moments.
         m[p] += gain[k] * (m[k] - prior_m[k]);
         P[p] += gain[k] * (P[k] - prior_P[k]) * gain[k]';
+        {{#recover}}
+        if (k > N_tips) {
+          // Cov(child, parent | subtree) = P[k] gain[k]'. Given
+          // the parent, future siblings cannot change this conditional.
+          matrix[2, 2] B = P[k] * gain[k]' * inverse_spd(0.5 * (P[p] + P[p]'));
+          matrix[2, 2] D = P[k] - B * gain[k] * P[k];
+          slope[k] = B;
+          intercept[k] = m[k] - B * m[p];
+          noise[k] = 0.5 * (D + D');
+        }
+        {{/recover}}
       }
     }
+    {{#recover}}
+    // Draw a single coherent ancestry, then undo the original branch map.
+    eta_anc[1] = multi_normal_rng(m[root], 0.5 * (P[root] + P[root]'));
+    eta[1, root] = eta_anc[1];
+    VCV_tips[1, root] = diag_matrix(rep_vector(-99, J));
+    L_VCV_tips[1, root] = diag_matrix(rep_vector(1.0, J));
+    for (i in 2:N_seg) {
+      int k = node_seq[1, i];
+      int p = parent[1, i];
+      int u = length_index[1, i];
+      matrix[2, 2] L = tab[u, :, 5:6];
+      vector[2] a = tab[u, :, 1:2] * eta[1, p] + tab[u, :, 7];
+      if (k > N_tips) {
+        eta[1, k] = multi_normal_rng(intercept[k] + slope[k] * eta[1, p], noise[k]);
+        z_drift[1, int_idx[i]] = mdivide_left_tri_low(L, eta[1, k] - a);
+        VCV_tips[1, k] = diag_matrix(rep_vector(-99, J));
+        L_VCV_tips[1, k] = diag_matrix(rep_vector(1.0, J));
+      } else {
+        // Tip eta is the branch mean. Observed Gaussian slots in
+        // terminal_drift are independent placeholders in the full model.
+        eta[1, k] = a;
+        VCV_tips[1, k] = tab[u, :, 3:4];
+        L_VCV_tips[1, k] = L;
+        terminal_drift[1, k, 1] = normal_rng(0, 1);
+        {{#mixed}}
+        terminal_drift[1, k, 2] = mdivide_left_tri_low(L, m[k] - a)[2];
+        {{/mixed}}
+        {{#gaussian}}
+        terminal_drift[1, k, 2] = normal_rng(0, 1);
+        {{/gaussian}}
+      }
+    }
+    {{/recover}}
   }

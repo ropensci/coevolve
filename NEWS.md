@@ -1,3 +1,12 @@
+# coevolve (development version)
+
+* Added an experimental `marginalize = TRUE` option to `coev_fit()` for
+  complete, single-tree CmdStan models with two Gaussian traits or a Gaussian
+  trait followed by an ordered logistic trait. It integrates out Gaussian
+  ancestral states during sampling and recovers joint draws for the usual
+  ancestral summaries and predictions. Unsupported configurations use the
+  standard model with a warning.
+
 # coevolve 1.3.0
 
 ### New Features
